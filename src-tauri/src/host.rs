@@ -5,7 +5,7 @@
 //!
 //! 三条设计底线：
 //!   1. **只能写工作区**。所有路径都过 `resolve_in_work()`，`..` 和绝对路径一律拒绝。
-//!   2. **不引新依赖**。HTTP 用系统 curl 和随包 Node.js，
+//!   2. **不引新依赖**。HTTP 复用进程内连接池，
 //!      解压用系统自带 tar.exe（Win10+ 的 bsdtar，zip 和 tar.gz 都吃）。
 //!   3. **执行要能被掐断**。超时或用户点停止时用 taskkill /T 收掉整棵进程树，
 //!      否则 `npm` 这种会 fork 一堆子进程留在后台。
@@ -114,7 +114,7 @@ const UA_CURL: &str = "curl/8.4.0";
 ///   127.0.0.1:7897                                  ← 单一代理
 ///   http=127.0.0.1:7897;https=127.0.0.1:7897        ← 按协议分开（Clash/v2ray 常见）
 /// ```
-/// 返回 (代理地址, 绕过列表)。代理地址统一补成带 scheme 的形式，curl 才认。
+/// 返回 (代理地址, 绕过列表)。代理地址统一补成带 scheme 的形式，HTTP 连接池才认。
 pub fn parse_win_proxy(server: &str, override_list: &str) -> Option<(String, Vec<String>)> {
     let server = server.trim();
     if server.is_empty() {
@@ -146,8 +146,8 @@ pub fn parse_win_proxy(server: &str, override_list: &str) -> Option<(String, Vec
         chosen = format!("http://{chosen}");
     }
 
-    /* 绕过列表：Windows 用分号，curl 用逗号。
-       `<local>` 是 Windows 特有关键字，curl 不认识，直接丢掉（localhost 另有通配规则兜住）。 */
+    /* 绕过列表：Windows 用分号，NoProxy 规则用逗号。
+       `<local>` 是 Windows 特有关键字，通用代理绕过表不认识，直接丢掉（localhost 另有规则兜住）。 */
     let no_proxy: Vec<String> = override_list
         .split(';')
         .map(|s| s.trim().to_string())
@@ -158,7 +158,7 @@ pub fn parse_win_proxy(server: &str, override_list: &str) -> Option<(String, Vec
 
 /// 当前生效的代理。顺序：环境变量 → Windows 系统设置。
 ///
-/// 为什么要读系统设置：curl **不读** Windows 的 Internet 选项，
+/// 为什么要读系统设置：进程内 HTTP 客户端显式关闭默认环境代理且不会自动读取 Windows Internet 选项，
 /// 用户开了 Clash 的系统代理，浏览器能上网，我们的下载却还是直连——这就是"明明有梯子却不走"。
 pub fn system_proxy() -> Option<(String, Vec<String>)> {
     for k in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
@@ -356,7 +356,7 @@ fn pct_encode_userinfo(s: &str) -> String {
     out
 }
 
-/// 将可选的用户名/密码拼入规范化后的代理 URL（供 curl / emulator 使用）。
+/// 将可选的用户名/密码拼入规范化后的代理 URL（供进程内 HTTP 连接池与模拟器使用）。
 pub fn build_proxy_url_with_auth(normalized_url: &str, username: &str, password: &str) -> String {
     let user = username.trim();
     if user.is_empty() {
@@ -493,12 +493,6 @@ fn active_proxy_for(cfg: &ProxyConfig) -> Option<(String, Vec<String>)> {
     }
 }
 
-/// 为 `crate::host::background("curl")` 应用当前代理策略。
-/// 返回 true 表示已挂上可用代理；当用户显式「关闭」代理时强制 `--noproxy *`，避免被系统环境变量劫持。
-pub fn apply_curl_proxy(cmd: &mut Command) -> bool {
-    configure_proxy(cmd, &proxy_cfg(), false)
-}
-
 /// 连接由模型池维护，避免每次请求前额外发起一次 TCP 探测。
 pub fn model_proxy() -> Option<(String,Vec<String>)> {
     model_proxy_for(&proxy_cfg())
@@ -514,22 +508,6 @@ fn model_proxy_for(cfg:&ProxyConfig) -> Option<(String,Vec<String>)>{
     }
 }
 
-fn configure_proxy(cmd: &mut Command, cfg: &ProxyConfig, direct: bool) -> bool {
-    if direct || cfg.mode == ProxyMode::Off {
-        cmd.args(["--noproxy", "*"]);
-        return false;
-    }
-    if let Some((proxy, no_proxy)) = active_proxy_for(cfg) {
-        cmd.arg("-x").arg(&proxy);
-        if !no_proxy.is_empty() {
-            cmd.arg("--noproxy").arg(no_proxy.join(","));
-        }
-        true
-    } else {
-        false
-    }
-}
-
 /// 代理连通性测试结果（前端展示用，绝不含密码）。
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ProxyTestResult {
@@ -541,7 +519,7 @@ pub struct ProxyTestResult {
     pub message: String,
 }
 
-/// 端到端测试代理连通性：先 TCP 探活，再通过 curl 经代理发起真实 HTTPS 探针。
+/// 端到端测试代理连通性：先 TCP 探活，再通过原生 HTTP 客户端经代理发起真实 HTTPS 探针。
 pub fn test_proxy(
     mode: ProxyMode,
     url: &str,
@@ -581,57 +559,16 @@ pub fn test_proxy(
         "https://connectivitycheck.gstatic.com/generate_204",
         "https://www.baidu.com",
     ];
-    let mut last_err = String::new();
-    for probe_url in probes {
-        let out = crate::host::background("curl")
-            .args([
-                "-sS",
-                "-I",
-                "--ssl-no-revoke",
-                "--connect-timeout",
-                "5",
-                "--max-time",
-                "6",
-                "-o",
-                if cfg!(windows) { "NUL" } else { "/dev/null" },
-                "-w",
-                "%{http_code}",
-                "-x",
-                &full_url,
-                probe_url,
-            ])
-            .output()
-            .map_err(|e| format!("调用 curl 失败: {e}"))?;
-        let code_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let code: u16 = code_str.parse().unwrap_or(0);
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if code == 407 {
-            return Err("代理认证失败（HTTP 407），请检查用户名和密码".into());
-        }
-        let low = stderr.to_ascii_lowercase();
-        if low.contains("socks5") && (low.contains("auth") || low.contains("rejected") || low.contains("password")) {
-            return Err("SOCKS5 认证失败，请检查用户名和密码".into());
-        }
-        if out.status.success() && (200..400).contains(&code) {
-            let ms = t0.elapsed().as_millis() as u64;
-            return Ok(ProxyTestResult {
-                ok: true,
-                ms,
-                status: code,
-                proxy: display.clone(),
-                device: dev,
-                message: format!("测试通过 · {ms} ms（HTTP {code}）"),
-            });
-        }
-        last_err = if !stderr.is_empty() {
-            stderr
-        } else if code > 0 {
-            format!("HTTP {code}")
-        } else {
-            "连接超时或无响应".to_string()
-        };
-    }
-    Err(format!("经代理访问失败：{last_err}"))
+    let code = crate::http::probe_proxy(&full_url, &probes)?;
+    let ms = t0.elapsed().as_millis() as u64;
+    Ok(ProxyTestResult {
+        ok: true,
+        ms,
+        status: code,
+        proxy: display,
+        device: dev,
+        message: format!("测试通过 · {ms} ms（HTTP {code}）"),
+    })
 }
 
 /// 把宿主机代理换算成**设备内部能访问**的地址。
@@ -1378,8 +1315,7 @@ mod tests {
         assert_eq!(model_proxy_for(&cfg).unwrap().0,cfg.url);
         cfg.model_direct = true;
         assert!(model_proxy_for(&cfg).is_none());
-        let mut download = crate::host::background("curl");
-        assert!(configure_proxy(&mut download,&cfg,false));
+        assert_eq!(active_proxy_for(&cfg).unwrap().0, cfg.url);
         cfg.mode = ProxyMode::Auto;
         assert!(model_proxy_for(&cfg).is_none());
         cfg.mode = ProxyMode::Off;

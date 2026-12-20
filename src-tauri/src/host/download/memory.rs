@@ -9,7 +9,7 @@ pub(super) fn key(data: impl AsRef<[u8]>) -> Key { Sha256::digest(data).into() }
 pub(super) struct Saved {
     pub key:Key, pub file:String, pub digest:String, pub mime:String, pub at:Instant,
 }
-struct Attempt {origin:Key, source:String, at:Instant, ok:bool, node:bool}
+struct Attempt {origin:Key, source:String, at:Instant, ok:bool}
 
 #[derive(Default)]
 pub struct Memory {
@@ -38,22 +38,19 @@ impl Memory {
         files.push_back(s);
         same
     }
-    pub(super) fn record(&self,origin:Key,source:&str,ok:bool,node:bool){
+    pub(super) fn record(&self,origin:Key,source:&str,ok:bool){
         let mut routes=routes().lock().unwrap();
         routes.retain(|v|v.origin!=origin || v.source!=source);
         if routes.len()>=64 {routes.pop_front();}
-        routes.push_back(Attempt{origin,source:source.into(),at:Instant::now(),ok,node});
+        routes.push_back(Attempt{origin,source:source.into(),at:Instant::now(),ok});
     }
-    pub(super) fn order(&self,origin:Key,url:&str)->Vec<(String,String,bool)>{
+    pub(super) fn order(&self,origin:Key,url:&str)->Vec<(String,String)>{
         let mut list=fetch_candidates(url);
         let routes=routes().lock().unwrap();
         let state=|source:&str|routes.iter().rev().find(|v|v.origin==origin && v.source==source
             && v.at.elapsed()<Duration::from_secs(if v.ok {300}else{60}));
         list.sort_by_key(|(label,_)|match state(label) {Some(a) if a.ok=>0,None=>1,_=>2});
-        list.into_iter().map(|(label,url)| {
-            let node=state(&label).is_some_and(|a|a.ok && a.node);
-            (label,url,node)
-        }).collect()
+        list
     }
 }
 

@@ -792,16 +792,198 @@ impl Grants {
 /// 域名匹配：允许 `example.com` 覆盖 `api.example.com`，但 `notexample.com` 不算。
 /// 用后缀比较而不是 `ends_with` 裸拼：后者会让 `evilexample.com` 命中 `example.com`。
 pub fn host_allowed(list: &[String], host: &str) -> bool {
+    let h = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if h.is_empty() {
+        return false;
+    }
     if list.is_empty() {
         return true;
     }
-    let h = host.trim().to_ascii_lowercase();
     list.iter().any(|raw| {
-        let pat = raw.trim().to_ascii_lowercase();
+        let pat = raw
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
         if pat.is_empty() {
             return false;
         }
         h == pat || h.ends_with(&format!(".{pat}"))
+    })
+}
+
+fn parsed_url_host(url: &reqwest::Url) -> &str {
+    url.host_str()
+        .unwrap_or("")
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+}
+
+const MAX_PLUGIN_FETCH_BYTES: usize = 262_144;
+const MAX_PLUGIN_REDIRECTS: usize = 8;
+
+fn plugin_net_fetch(
+    raw_url: &str,
+    scopes: &[String],
+    timeout: Duration,
+    route: crate::http::Route,
+) -> Result<Value, RpcErr> {
+    let trimmed = raw_url.trim();
+    let mut current = reqwest::Url::parse(trimmed)
+        .ok()
+        .filter(|u| {
+            matches!(u.scheme(), "http" | "https")
+                && u.has_host()
+                && u.username().is_empty()
+                && u.password().is_some() == false
+                && !trimmed.chars().any(char::is_control)
+        })
+        .ok_or_else(|| {
+            RpcErr::new(
+                "bad_params",
+                "url 必须是不含账号密码的 http:// 或 https:// 地址",
+            )
+        })?;
+
+    let host = parsed_url_host(&current);
+    if !host_allowed(scopes, host) {
+        return Err(RpcErr::new(
+            "forbidden",
+            format!(
+                "网络只批准了这些域名：{}；{host} 不在其中。到插件详情页的「授权」里改。",
+                scopes.join(" / ")
+            ),
+        ));
+    }
+
+    let scopes_owned = scopes.to_vec();
+    let deadline = std::time::Instant::now() + timeout;
+    let (tx, rx) = mpsc::sync_channel(1);
+    let _pending = crate::http::Pending(crate::http::spawn(async move {
+        let res: Result<Value, RpcErr> = async {
+            let mut active_route = route;
+            for hop in 0..=MAX_PLUGIN_REDIRECTS {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Err(RpcErr::new("net_failed", "网络请求超时"));
+                }
+                let mut resp = loop {
+                    let client = crate::http::plugin_client(active_route.clone())
+                        .map_err(|e| RpcErr::new("net_failed", e))?;
+                    match client.get(current.clone()).timeout(left).send().await {
+                        Ok(r) => break r,
+                        Err(e) => {
+                            if e.is_connect() && active_route.take().is_some() {
+                                continue;
+                            }
+                            let e = e.without_url();
+                            let msg = match crate::http::classify(&e) {
+                                crate::http::NetError::Timeout => "网络请求超时",
+                                crate::http::NetError::Dns => "域名解析失败",
+                                crate::http::NetError::Certificate
+                                | crate::http::NetError::Tls => "TLS 握手或证书校验失败",
+                                crate::http::NetError::ProxyAuth => "代理需要认证",
+                                _ => "网络连接失败",
+                            };
+                            return Err(RpcErr::new("net_failed", msg));
+                        }
+                    }
+                };
+
+                let status = resp.status().as_u16();
+                if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                    if let Some(loc_hdr) = resp.headers().get("location") {
+                        if hop >= MAX_PLUGIN_REDIRECTS {
+                            return Err(RpcErr::new("net_failed", "重定向次数过多"));
+                        }
+                        let loc = loc_hdr
+                            .to_str()
+                            .ok()
+                            .filter(|s| !s.chars().any(char::is_control))
+                            .ok_or_else(|| RpcErr::new("net_failed", "重定向地址无效"))?;
+                        let next = current
+                            .join(loc)
+                            .map_err(|_| RpcErr::new("net_failed", "重定向地址无效"))?;
+                        if !matches!(next.scheme(), "http" | "https")
+                            || !next.has_host()
+                            || !next.username().is_empty()
+                            || next.password().is_some()
+                            || (current.scheme() == "https" && next.scheme() != "https")
+                        {
+                            return Err(RpcErr::new("net_failed", "不安全的重定向协议或目标"));
+                        }
+                        let next_host = parsed_url_host(&next);
+                        if !host_allowed(&scopes_owned, next_host) {
+                            return Err(RpcErr::new(
+                                "forbidden",
+                                format!(
+                                    "重定向目标域名不在授权范围内：{next_host}（当前允许：{}）",
+                                    scopes_owned.join(" / ")
+                                ),
+                            ));
+                        }
+                        current = next;
+                        continue;
+                    }
+                }
+
+                if resp
+                    .content_length()
+                    .is_some_and(|n| n > MAX_PLUGIN_FETCH_BYTES as u64)
+                {
+                    return Err(RpcErr::new("net_failed", "响应超过 256 KB 上限"));
+                }
+                let mut buf = Vec::new();
+                while let Some(chunk) = resp.chunk().await.map_err(|e| {
+                    let e = e.without_url();
+                    RpcErr::new(
+                        "net_failed",
+                        if e.is_timeout() {
+                            "网络请求超时"
+                        } else {
+                            "读取响应中断"
+                        },
+                    )
+                })? {
+                    if buf.len() + chunk.len() > MAX_PLUGIN_FETCH_BYTES {
+                        return Err(RpcErr::new("net_failed", "响应超过 256 KB 上限"));
+                    }
+                    buf.extend_from_slice(&chunk);
+                }
+                let body = String::from_utf8_lossy(&buf).into_owned();
+                let bytes = body.len();
+                return Ok(json!({
+                    "status": status,
+                    "body": body,
+                    "bytes": bytes,
+                }));
+            }
+            Err(RpcErr::new("net_failed", "重定向次数过多"))
+        }
+        .await;
+        let _ = tx.send(res);
+    }));
+
+    crate::http::blocking_wait(|| loop {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return Err(RpcErr::new("net_failed", "网络请求超时"));
+        }
+        let wait = (deadline - now).min(Duration::from_millis(40));
+        match rx.recv_timeout(wait.max(Duration::from_millis(1))) {
+            Ok(done) => return done,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(RpcErr::new("net_failed", "网络任务异常结束"));
+            }
+        }
     })
 }
 
@@ -1643,51 +1825,13 @@ fn handle(
         }
         "net.fetch" => {
             let url = need_str(&params, "url")?;
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err(RpcErr::new("bad_params", "url 必须是 http:// 或 https:// 开头"));
-            }
-            /* 域名作用域：用户可能只批了 api.example.com。
-               取 host 而不是整条 url —— 路径和查询参数每次都不一样，
-               拿整条比等于永远不匹配。 */
-            let host = url
-                .split("://")
-                .nth(1)
-                .unwrap_or("")
-                .split('/')
-                .next()
-                .unwrap_or("")
-                .split(':')
-                .next()
-                .unwrap_or("");
-            if !host_allowed(&grants.scope_of("net.egress"), host) {
-                return Err(RpcErr::new(
-                    "forbidden",
-                    format!(
-                        "网络只批准了这些域名：{}；{host} 不在其中。到插件详情页的「授权」里改。",
-                        grants.scope_of("net.egress").join(" / ")
-                    ),
-                ));
-            }
-            /* 10 秒 / 256KB：一次点击不该把界面拖住，也不该把一张图塞进 RPC。
-               用 curl 而不是引 HTTP 依赖——宿主其它网络代码（下载、搜索）都是这条路。 */
-            let out = crate::host::background("curl")
-                .args([
-                    "-sS", "-L", "--max-time", "10", "--max-filesize", "262144",
-                    "-w", "\n%{http_code}", "--", &url,
-                ])
-                .output()
-                .map_err(|e| RpcErr::new("net_failed", format!("curl 起不来：{e}")))?;
-            if !out.status.success() {
-                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                return Err(RpcErr::new("net_failed", format!("请求失败：{err}")));
-            }
-            let text = String::from_utf8_lossy(&out.stdout).to_string();
-            let (body, code) = text.rsplit_once('\n').unwrap_or((text.as_str(), "0"));
-            Ok(json!({
-                "status": code.trim().parse::<u16>().unwrap_or(0),
-                "body": body,
-                "bytes": body.len(),
-            }))
+            /* 10 秒 / 256 KB：走共享原生 HTTP 连接池，对初始请求及每次跳转均按解析后的域名校验 net.egress 作用域。 */
+            plugin_net_fetch(
+                &url,
+                &grants.scope_of("net.egress"),
+                Duration::from_secs(10),
+                crate::http::web_route(),
+            )
         }
         "store.get" => {
             let k = need_str(&params, "key")?;
@@ -3557,5 +3701,134 @@ mod node_tests {
         }
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn plugin_net_fetch_loopback_scope_redirect_and_limits() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::AtomicUsize;
+
+        assert!(host_allowed(&["example.com".into()], "api.example.com."));
+        assert!(!host_allowed(&["example.com".into()], "evilexample.com"));
+        assert!(!host_allowed(&[], ""));
+
+        let scopes = vec!["127.0.0.1".to_string()];
+        // Userinfo spoofing & non-HTTP schemes rejected as bad_params before network
+        for bad in [
+            "http://127.0.0.1@evil.example/a",
+            "http://user:secret@127.0.0.1/a",
+            "file:///etc/passwd",
+            "http://127.0.0.1/\r\nInjected: 1",
+        ] {
+            let err = plugin_net_fetch(bad, &scopes, Duration::from_secs(2), None).unwrap_err();
+            assert_eq!(err.code, "bad_params", "{bad}");
+            assert!(!err.message.contains("secret"));
+        }
+
+        // Disallowed initial host rejected as forbidden
+        let denied = plugin_net_fetch("http://localhost:9/test?key=SECRET", &scopes, Duration::from_secs(2), None).unwrap_err();
+        assert_eq!(denied.code, "forbidden");
+        assert!(!denied.message.contains("SECRET"));
+
+        // Target server on 127.0.0.1 (used for same-scope redirect destination)
+        let allowed_dst = TcpListener::bind("127.0.0.1:0").unwrap();
+        let allowed_dst_addr = allowed_dst.local_addr().unwrap();
+        let dst_worker = std::thread::spawn(move || {
+            let (mut s, _) = allowed_dst.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nhello plugin").unwrap();
+        });
+
+        // Unauthorized target listener (must NEVER receive any connection on cross-scope redirect!)
+        let forbidden_dst = TcpListener::bind("127.0.0.1:0").unwrap();
+        forbidden_dst.set_nonblocking(true).unwrap();
+        let forbidden_port = forbidden_dst.local_addr().unwrap().port();
+        let forbidden_hits = Arc::new(AtomicUsize::new(0));
+
+        // Origin server on 127.0.0.1 serving 4 cases:
+        // 0: 302 same-scope redirect -> allowed_dst_addr
+        // 1: 302 cross-scope redirect -> http://localhost:<forbidden_port>/steal?tok=PRIV_TOK
+        // 2: 200 oversized > 256 KB streaming body
+        // 3: stalled response exceeding timeout
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_addr = origin.local_addr().unwrap();
+        let origin_worker = std::thread::spawn(move || {
+            for step in 0..4 {
+                let (mut s, _) = origin.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                match step {
+                    0 => write!(
+                        s,
+                        "HTTP/1.1 302 Found\r\nLocation: http://{allowed_dst_addr}/ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap(),
+                    1 => write!(
+                        s,
+                        "HTTP/1.1 302 Found\r\nLocation: http://localhost:{forbidden_port}/steal?tok=PRIV_TOK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap(),
+                    2 => {
+                        s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+                        let _ = s.write_all(&vec![b'x'; 270_000]);
+                    }
+                    _ => {
+                        std::thread::sleep(Duration::from_millis(350));
+                    }
+                }
+            }
+        });
+
+        let mut scope_map = HashMap::new();
+        scope_map.insert("net.egress".into(), scopes.clone());
+        let grants = Grants::with_scopes(&["net.egress".into()], scope_map);
+        let subs = Arc::new(Mutex::new(Subs::default()));
+
+        // Case 0: same-scope redirect through `handle("net.fetch")` succeeds
+        let ok = handle(
+            "com.test.net",
+            &grants,
+            &subs,
+            &json!({}),
+            "net.fetch",
+            json!({ "url": format!("http://{origin_addr}/start") }),
+        )
+        .unwrap();
+        assert_eq!(ok["status"], 200);
+        assert_eq!(ok["body"], "hello plugin");
+        assert_eq!(ok["bytes"], 12);
+
+        // Case 1: cross-scope redirect to `localhost` blocked before connecting, no query secret leaked
+        let cross_err = handle(
+            "com.test.net",
+            &grants,
+            &subs,
+            &json!({}),
+            "net.fetch",
+            json!({ "url": format!("http://{origin_addr}/cross") }),
+        )
+        .unwrap_err();
+        assert_eq!(cross_err.code, "forbidden");
+        assert!(cross_err.message.contains("localhost") && !cross_err.message.contains("PRIV_TOK"), "{}", cross_err.message);
+        if forbidden_dst.accept().is_ok() {
+            forbidden_hits.fetch_add(1, Ordering::SeqCst);
+        }
+        assert_eq!(forbidden_hits.load(Ordering::SeqCst), 0, "禁止向未授权重定向目标发起连接");
+
+        // Case 2: > 256 KB response rejected
+        let big_err = plugin_net_fetch(&format!("http://{origin_addr}/big"), &scopes, Duration::from_secs(3), None).unwrap_err();
+        assert_eq!(big_err.code, "net_failed");
+        assert!(big_err.message.contains("256 KB"), "{}", big_err.message);
+
+        // Case 3: timeout enforced promptly
+        let t0 = std::time::Instant::now();
+        let tm_err = plugin_net_fetch(&format!("http://{origin_addr}/slow"), &scopes, Duration::from_millis(120), None).unwrap_err();
+        assert_eq!(tm_err.code, "net_failed");
+        assert!(tm_err.message.contains("超时") && t0.elapsed() < Duration::from_secs(2), "{}", tm_err.message);
+
+        dst_worker.join().unwrap();
+        origin_worker.join().unwrap();
     }
 }

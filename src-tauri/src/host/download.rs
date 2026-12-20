@@ -1,4 +1,4 @@
-//! fetch：同一来源的 GET、代理回退、备用 TLS 通道共用一次文件校验。
+//! fetch：原生共享连接池与独立回退连接共用同一套范围续传、超时与文件校验。
 use super::{
     fetch_candidates, human_size, name_from_url, sanitize_name, work_dir,
     MAX_FETCH_BYTES, UA_BROWSER, UA_CURL,
@@ -6,12 +6,10 @@ use super::{
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const ANDROID: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-const REDIRECTS: u32 = 8;
 type Proxy = (String, Vec<String>);
 
 #[cfg(test)]
@@ -37,7 +35,6 @@ enum Failure {
     NotApk,
     Limit,
     Local,
-    Unavailable,
     Other,
 }
 impl Failure {
@@ -71,7 +68,6 @@ impl Failure {
             }
             Self::Limit => "文件超过 512 MB 上限",
             Self::Local => "写入工作区失败，请检查磁盘空间和权限",
-            Self::Unavailable => "备用下载引擎不可用，请检查随包 Node.js",
             Self::Other => "下载器未能完成请求，请核对直链或换来源",
         }
         .to_string()
@@ -83,37 +79,58 @@ impl Failure {
             Self::Connect | Self::Dns | Self::Timeout | Self::Tls | Self::Interrupted
         )
     }
-    fn curl(code: Option<i32>, status: u16) -> Self {
-        match code {
-            Some(5 | 6) => Self::Dns,
-            Some(7) => Self::Connect,
-            Some(28) => Self::Timeout,
-            Some(35) => Self::Tls,
-            Some(51 | 58 | 60 | 77 | 82 | 83 | 90 | 91) => Self::Certificate,
-            Some(18 | 33 | 52 | 55 | 56 | 92) => Self::Interrupted,
-            Some(1 | 47) => Self::Redirect,
-            Some(63) => Self::Limit,
-            Some(23) => Self::Local,
-            _ if status >= 300 => Self::Http(status),
-            _ => Self::Other,
+
+    fn from_net(err: crate::http::NetError) -> Self {
+        use crate::http::NetError;
+        match err {
+            NetError::Timeout => Self::Timeout,
+            NetError::Redirect => Self::Redirect,
+            NetError::Dns => Self::Dns,
+            NetError::Certificate => Self::Certificate,
+            NetError::Tls => Self::Tls,
+            NetError::ProxyAuth => Self::Http(407),
+            NetError::Connect => Self::Connect,
+            NetError::Interrupted => Self::Interrupted,
+            NetError::Invalid => Self::Other,
         }
     }
-    fn node(code: &str) -> Self {
-        match code {
-            "LIMIT" => Self::Limit,
-            "REDIRECT" | "ERR_INVALID_URL" => Self::Redirect,
-            "ENOTFOUND" | "EAI_AGAIN" => Self::Dns,
-            "ABORT_ERR" | "ETIMEDOUT" => Self::Timeout,
-            "ECONNREFUSED" | "ENETUNREACH" | "EHOSTUNREACH" => Self::Connect,
-            "INCOMPLETE" | "ECONNRESET" | "ERR_STREAM_PREMATURE_CLOSE" => Self::Interrupted,
-            "EACCES" | "EPERM" | "ENOSPC" | "EEXIST" => Self::Local,
-            s if s.contains("CERT") || s.contains("ISSUER") || s.contains("VERIFY") => {
-                Self::Certificate
-            }
-            s if s.starts_with("ERR_SSL") || s.starts_with("ERR_TLS") || s == "EPROTO" => Self::Tls,
-            _ => Self::Other,
+}
+
+fn strong_validator(etag: Option<&str>, last_modified: Option<&str>) -> Option<(String, bool)> {
+    if let Some(raw) = etag {
+        let tag = raw.trim();
+        if !tag.starts_with("W/")
+            && !tag.starts_with("w/")
+            && tag.starts_with('"')
+            && tag.ends_with('"')
+            && tag.len() >= 2
+            && tag.len() <= 256
+            && !tag.chars().any(char::is_control)
+        {
+            return Some((tag.to_string(), true));
         }
+        return None;
     }
+    let lm = last_modified?.trim();
+    if !lm.is_empty() && lm.len() <= 128 && !lm.chars().any(char::is_control) {
+        Some((lm.to_string(), false))
+    } else {
+        None
+    }
+}
+
+enum FetchMsg {
+    Headers {
+        status: u16,
+        mime: String,
+        etag: Option<String>,
+        last_modified: Option<String>,
+        content_len: Option<u64>,
+        content_range: Option<String>,
+    },
+    Data(Vec<u8>),
+    End,
+    Err(crate::http::NetError),
 }
 
 struct Request<'a> {
@@ -121,192 +138,289 @@ struct Request<'a> {
     referer: Option<&'a str>,
     part: &'a Path,
     deadline: Instant,
+    idle_first: Duration,
+    idle_body: Duration,
     cancelled: &'a dyn Fn() -> bool,
     ua: &'static str,
     progress: &'a dyn Fn(u64),
 }
 
 impl Request<'_> {
-    // 下载器只往 stdout 写元数据，文件走临时路径。取消时只回收本次子进程。
-    fn wait(&self, mut child: std::process::Child) -> Result<std::process::Output, Failure> {
-        let mut stdout = child.stdout.take().unwrap();
-        let reader = std::thread::spawn(move || {
-            let mut data = Vec::new();
-            stdout.read_to_end(&mut data).map(|_| data)
-        });
-        let mut tick=Instant::now();
-        let mut size=0;
-        let mut changed=tick;
-        let status = loop {
-            if tick.elapsed() >= Duration::from_millis(400) {
-                tick=Instant::now();
-                let current=fs::metadata(self.part).map(|m|m.len()).unwrap_or(0);
-                if current!=size {size=current;changed=tick;}
-                (self.progress)(size);
-                if changed.elapsed()>=Duration::from_secs(if size==0 {10} else {20}) {break Err(Failure::Timeout);}
-            }
-            if (self.cancelled)() { break Err(Failure::Cancelled); }
-            if Instant::now() >= self.deadline { break Err(Failure::Timeout); }
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
-                Ok(None) => std::thread::sleep(Duration::from_millis(40)),
-                Err(_) => break Err(Failure::Unavailable),
-            }
-        };
-        if status.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
+    // 只对同一请求的中断做一次续传，要求强 ETag（或无弱 ETag 时的 Last-Modified）与准确的 Content-Range。
+    // 若服务器忽略 Range 返回 200，则从头覆盖临时文件，绝不拼接重复字节。
+    fn fetch(
+        &self,
+        proxy: Option<&Proxy>,
+        fresh: bool,
+        resume: Option<(u64, &str, bool)>,
+    ) -> Result<String, Failure> {
+        if (self.cancelled)() {
+            return Err(Failure::Cancelled);
         }
-        let data = reader.join();
-        Ok(std::process::Output {
-            status: status?,
-            stdout: data.ok().and_then(Result::ok).ok_or(Failure::Unavailable)?,
-            stderr: Vec::new(),
-        })
-    }
-
-    fn seconds(&self) -> Result<u64, Failure> {
-        if (self.cancelled)() { return Err(Failure::Cancelled); }
-        let left = self
-            .deadline
-            .saturating_duration_since(Instant::now())
-            .as_millis().div_ceil(1000) as u64;
-        if left == 0 {
-            Err(Failure::Timeout)
+        if Instant::now() >= self.deadline {
+            return Err(Failure::Timeout);
+        }
+        let parsed = reqwest::Url::parse(self.url).map_err(|_| Failure::Redirect)?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err(Failure::Redirect);
+        }
+        let https_only = parsed.scheme() == "https";
+        let route = proxy.cloned();
+        let client = if fresh {
+            crate::http::build_client(crate::http::Purpose::Fetch, route, https_only)
         } else {
-            Ok(left)
+            crate::http::fetch_client(route, https_only)
         }
-    }
+        .map_err(|_| Failure::Other)?;
 
-    // 只对同一请求的中断做一次续传，要求强 ETag 和准确的 Content-Range。
-    // 切换来源、UA 或网络引擎时始终从头写，不能把两份不同文件拼在一起。
-    fn curl(&self, proxy: Option<&Proxy>, resume: Option<(u64, &str)>) -> Result<String, Failure> {
-        let mut cmd = crate::host::background("curl");
-        let offset = resume.map_or(0, |(n, _)| n);
-        cmd.args([
-            "-q",
-            "-sS",
-            "--globoff",
-            "-f",
-            "-L",
-            "--proto",
-            "=http,https",
-            "--proto-redir",
-            if self.url.starts_with("https://") {
-                "=https"
-            } else {
-                "=http,https"
-            },
-            "--max-redirs",
-            &REDIRECTS.to_string(),
-            "--connect-timeout",
-            "6",
-            "--max-time",
-            &self.seconds()?.to_string(),
-            "--speed-time",
-            "30",
-            "--speed-limit",
-            "2048",
-            "--max-filesize",
-            &(MAX_FETCH_BYTES - offset).to_string(),
-            "-A",
-            self.ua,
-            "-w",
-            "%{http_code}\\n%{content_type}\\n%header{etag}\\n%header{content-range}",
-        ])
-        .arg("-o")
-        .arg(self.part);
+        let mut req = client.get(parsed).header("User-Agent", self.ua);
         if let Some(r) = self.referer {
-            cmd.args(["-e", r]);
+            req = req.header("Referer", r);
         }
-        if let Some((_, tag)) = resume {
-            cmd.args(["-C", "-", "-H", &format!("If-Range: {tag}")]);
+        if let Some((offset, tag, _)) = resume {
+            req = req
+                .header("Range", format!("bytes={offset}-"))
+                .header("If-Range", tag);
         }
-        if let Some((url, bypass)) = proxy {
-            cmd.args(["-x", url, "--noproxy", &bypass.join(",")]);
-        } else {
-            cmd.args(["--noproxy", "*"]);
-        }
-        let child = cmd.args(["--", self.url]).stdin(Stdio::null())
-            .stdout(Stdio::piped()).stderr(Stdio::null())
-            .spawn().map_err(|_| Failure::Unavailable)?;
-        let out = self.wait(child)?;
-        let meta = String::from_utf8_lossy(&out.stdout);
-        let mut fields = meta.lines();
-        let status = fields
-            .next()
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(0);
-        let mime = fields.next().unwrap_or_default();
-        let tag = fields.next().unwrap_or_default().trim();
-        let range = fields.next().unwrap_or_default();
-        let size = fs::metadata(self.part).map(|m| m.len()).unwrap_or(0);
-        if size > MAX_FETCH_BYTES {
-            return Err(Failure::Limit);
-        }
-        if !out.status.success() {
-            let why = Failure::curl(out.status.code(), status);
-            if resume.is_none()
-                && status == 200
-                && matches!(why, Failure::Interrupted | Failure::Timeout)
-                && (1..MAX_FETCH_BYTES).contains(&size)
-                && tag.starts_with('"')
-                && tag.ends_with('"')
-                && tag.len() <= 256
-                && !tag.chars().any(char::is_control)
-            {
-                return self.curl(proxy, Some((size, tag)));
-            }
-            return Err(why);
-        }
-        match status {
-            200 if resume.is_none() => Ok(mime.into()),
-            206 if size > offset
-                && range == format!("bytes {offset}-{}/{size}", size - 1)
-                && resume.map_or(true, |(_, expected)| tag.is_empty() || expected == tag) =>
-            {
-                Ok(mime.into())
-            }
-            200 | 206 => Err(Failure::Interrupted),
-            204 => Err(Failure::Empty),
-            n => Err(Failure::Http(n)),
-        }
-    }
 
-    fn node(&self) -> Result<String, Failure> {
-        let input = serde_json::json!({
-            "url":self.url, "path":self.part, "ua":self.ua, "referer":self.referer,
-            "limit":MAX_FETCH_BYTES, "redirects":REDIRECTS, "timeout":self.seconds()?,
+        let queued = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let queued_bg = queued.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _pending = crate::http::Pending(crate::http::spawn(async move {
+            let mut resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    let e = e.without_url();
+                    let _ = tx.send(FetchMsg::Err(crate::http::classify(&e)));
+                    return;
+                }
+            };
+            let status = resp.status().as_u16();
+            let hdr = |k: &str| {
+                resp.headers()
+                    .get(k)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let mime = hdr("content-type").unwrap_or_default();
+            let etag = hdr("etag");
+            let last_modified = hdr("last-modified");
+            let content_len = hdr("content-length").and_then(|s| s.trim().parse::<u64>().ok());
+            let content_range = hdr("content-range");
+            if tx
+                .send(FetchMsg::Headers {
+                    status,
+                    mime,
+                    etag,
+                    last_modified,
+                    content_len,
+                    content_range,
+                })
+                .is_err()
+            {
+                return;
+            }
+            if !matches!(status, 200 | 206) {
+                let _ = tx.send(FetchMsg::End);
+                return;
+            }
+            loop {
+                while queued_bg.load(Ordering::Relaxed) > 2 * 1024 * 1024 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                match resp.chunk().await {
+                    Ok(Some(chunk)) => {
+                        queued_bg.fetch_add(chunk.len(), Ordering::Relaxed);
+                        if tx.send(FetchMsg::Data(chunk.to_vec())).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(None) => {
+                        let _ = tx.send(FetchMsg::End);
+                        return;
+                    }
+                    Err(e) => {
+                        let e = e.without_url();
+                        let _ = tx.send(FetchMsg::Err(crate::http::classify(&e)));
+                        return;
+                    }
+                }
+            }
+        }));
+
+        let mut last_activity = Instant::now();
+        let mut got_bytes = false;
+        let mut http_status = 0u16;
+        let mut resp_mime = String::new();
+        let mut validator: Option<(String, bool)> = None;
+        let mut expected_total: Option<u64> = None;
+        let mut written = resume.map_or(0, |(n, _, _)| n);
+        let mut out_file: Option<fs::File> = None;
+
+        let outcome: Result<String, Failure> = crate::http::blocking_wait(|| loop {
+            if (self.cancelled)() {
+                break Err(Failure::Cancelled);
+            }
+            let now = Instant::now();
+            if now >= self.deadline {
+                break Err(Failure::Timeout);
+            }
+            let idle_limit = if got_bytes {
+                self.idle_body
+            } else {
+                self.idle_first
+            };
+            if now.saturating_duration_since(last_activity) >= idle_limit {
+                break Err(Failure::Timeout);
+            }
+            let wait = (self.deadline - now)
+                .min(idle_limit.saturating_sub(now.saturating_duration_since(last_activity)))
+                .min(Duration::from_millis(30));
+            match rx.recv_timeout(wait.max(Duration::from_millis(1))) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    break Err(Failure::Interrupted);
+                }
+                Ok(FetchMsg::Headers {
+                    status,
+                    mime,
+                    etag,
+                    last_modified,
+                    content_len,
+                    content_range,
+                }) => {
+                    http_status = status;
+                    resp_mime = mime;
+                    last_activity = Instant::now();
+                    match status {
+                        204 => break Err(Failure::Empty),
+                        300..=399 => break Err(Failure::Redirect),
+                        200 => {
+                            if let Some(cl) = content_len {
+                                if cl > MAX_FETCH_BYTES {
+                                    break Err(Failure::Limit);
+                                }
+                                if cl == 0 {
+                                    break Err(Failure::Empty);
+                                }
+                            }
+                            validator =
+                                strong_validator(etag.as_deref(), last_modified.as_deref());
+                            expected_total = content_len;
+                            written = 0;
+                            out_file =
+                                Some(fs::File::create(self.part).map_err(|_| Failure::Local)?);
+                        }
+                        206 => {
+                            let Some((offset, expected_val, is_etag)) = resume else {
+                                break Err(Failure::Http(206));
+                            };
+                            if is_etag {
+                                if etag.as_deref().is_some_and(|t| t.trim() != expected_val) {
+                                    break Err(Failure::Interrupted);
+                                }
+                            } else if last_modified
+                                .as_deref()
+                                .is_some_and(|lm| lm.trim() != expected_val)
+                            {
+                                break Err(Failure::Interrupted);
+                            }
+                            let Some((end, total)) = content_range
+                                .as_deref()
+                                .and_then(|r| crate::http::parse_content_range(r, offset))
+                            else {
+                                break Err(Failure::Interrupted);
+                            };
+                            if total > MAX_FETCH_BYTES {
+                                break Err(Failure::Limit);
+                            }
+                            if end + 1 != total
+                                || content_len.is_some_and(|cl| cl != total - offset)
+                            {
+                                break Err(Failure::Interrupted);
+                            }
+                            expected_total = Some(total);
+                            written = offset;
+                            out_file = Some(
+                                fs::OpenOptions::new()
+                                    .write(true)
+                                    .append(true)
+                                    .open(self.part)
+                                    .map_err(|_| Failure::Local)?,
+                            );
+                        }
+                        n => break Err(Failure::Http(n)),
+                    }
+                }
+                Ok(FetchMsg::Data(chunk)) => {
+                    queued.fetch_sub(chunk.len(), Ordering::Relaxed);
+                    if (self.cancelled)() {
+                        break Err(Failure::Cancelled);
+                    }
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    let next_written = written + chunk.len() as u64;
+                    if next_written > MAX_FETCH_BYTES {
+                        break Err(Failure::Limit);
+                    }
+                    if expected_total.is_some_and(|t| next_written > t) {
+                        break Err(Failure::Interrupted);
+                    }
+                    if let Some(f) = out_file.as_mut() {
+                        f.write_all(&chunk).map_err(|_| Failure::Local)?;
+                    }
+                    written = next_written;
+                    got_bytes = true;
+                    last_activity = Instant::now();
+                    (self.progress)(written);
+                }
+                Ok(FetchMsg::End) => {
+                    if let Some(mut f) = out_file.take() {
+                        f.flush().map_err(|_| Failure::Local)?;
+                    }
+                    if (self.cancelled)() {
+                        break Err(Failure::Cancelled);
+                    }
+                    if (300..400).contains(&http_status) {
+                        break Err(Failure::Redirect);
+                    }
+                    if http_status == 204 || written == 0 {
+                        break Err(Failure::Empty);
+                    }
+                    if !matches!(http_status, 200 | 206) {
+                        break Err(Failure::Http(http_status));
+                    }
+                    if expected_total.is_some_and(|t| written != t) {
+                        break Err(Failure::Interrupted);
+                    }
+                    break Ok(resp_mime);
+                }
+                Ok(FetchMsg::Err(e)) => break Err(Failure::from_net(e)),
+            }
         });
-        let mut child = crate::host::background(crate::runtime::node_exe())
-            .args(["-e", include_str!("download.cjs")])
-            .env_remove("NODE_OPTIONS")
-            .env_remove("NODE_USE_ENV_PROXY")
-            .env_remove("NODE_TLS_REJECT_UNAUTHORIZED")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| Failure::Unavailable)?;
-        let sent = child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes());
-        let output = self.wait(child)?;
-        if sent.is_err() || !output.status.success() {
-            return Err(Failure::Unavailable);
-        }
-        let v: serde_json::Value =
-            serde_json::from_slice(&output.stdout).map_err(|_| Failure::Unavailable)?;
-        if let Some(code) = v["error"].as_str() {
-            return Err(Failure::node(code));
-        }
-        match v["status"].as_u64() {
-            Some(200) => Ok(v["type"].as_str().unwrap_or_default().into()),
-            Some(204) => Err(Failure::Empty),
-            Some(n) => Err(Failure::Http(n as u16)),
-            None => Err(Failure::Other),
+        drop(out_file);
+        drop(_pending);
+
+        match outcome {
+            Ok(mime) => Ok(mime),
+            Err(why @ (Failure::Interrupted | Failure::Timeout))
+                if resume.is_none()
+                    && !(self.cancelled)()
+                    && Instant::now() < self.deadline
+                    && http_status == 200
+                    && (1..MAX_FETCH_BYTES).contains(&written)
+                    && expected_total.map_or(true, |t| written < t) =>
+            {
+                if let Some((val, is_etag)) = validator {
+                    return self.fetch(proxy, fresh, Some((written, &val, is_etag)));
+                }
+                Err(why)
+            }
+            Err(why) => Err(why),
         }
     }
 }
@@ -498,13 +612,12 @@ fn transfer(
     }
     let mut errors = Vec::new();
     let mut category = "network";
-    'sources: for (label, candidate, prefer_node) in memory.order(network,url) {
+    'sources: for (label, candidate) in memory.order(network,url) {
         if referer.is_some() && candidate != url { continue; }
         let source = if label == "直连" { "原站" } else { &label };
         let mut via = proxy;
-        let mut backup = prefer_node && proxy.is_none();
-        let mut tried_node = backup;
-        let mut tried_curl = false;
+        let mut fresh = false;
+        let mut retried_fresh = false;
         let mut agents = if apk {
             [ANDROID, UA_BROWSER, UA_CURL]
         } else {
@@ -519,25 +632,20 @@ fn transfer(
                 referer,
                 part: &part.0,
                 deadline,
+                idle_first: Duration::from_secs(10),
+                idle_body: Duration::from_secs(20),
                 cancelled:&cancelled,
                 ua,
                 progress,
             };
-            let route = if backup {
-                "Node 直连"
-            } else if via.is_some() {
-                "curl 代理配置"
+            let route = if via.is_some() {
+                "代理配置"
             } else if proxy.is_some() {
-                "代理失败后 curl 直连"
+                "代理失败后直连"
             } else {
-                "curl 直连"
+                "直连"
             };
-            let result = if backup {
-                req.node()
-            } else {
-                tried_curl=true;
-                req.curl(via, None)
-            };
+            let result = req.fetch(via, fresh, None);
             if cancelled() { return Err("下载已取消".into()); }
             let result = result.and_then(|raw| {
                 let mut mime = raw
@@ -565,7 +673,7 @@ fn transfer(
                     let hash=memory::digest(&part.0,None,cancel,deadline)?;
                     if cancelled() {return Err("下载已取消".into());}
                     target.publish(&part)?;
-                    memory.record(network,&label,true,backup);
+                    memory.record(network,&label,true);
                     let mut msg = format!("已下载：{file}\n大小：{}\n类型：{kind}（{}）\n来源：{source} · {route}\n工作区路径：{file}\nSHA256：{hash}",
                         human_size(size), if mime.is_empty() {"未知"} else {&mime});
                     if let Some(other)=memory.save(memory::Saved{key,file:file.clone(),mime,digest:hash,at:Instant::now()}) {
@@ -575,7 +683,7 @@ fn transfer(
                 }
                 Err(why) => why,
             };
-            if why.transport() || matches!(why,Failure::Http(500..=599) | Failure::Timeout) { memory.record(network,&label,false,false); }
+            if why.transport() || matches!(why,Failure::Http(500..=599) | Failure::Timeout) { memory.record(network,&label,false); }
             category=match &why {
                 Failure::Http(401|403|407)=>"access_denied",
                 Failure::Http(404|410)=>"not_found",
@@ -599,16 +707,9 @@ fn transfer(
             }
             if via.is_some() && (why.transport() || matches!(why, Failure::Http(407 | 502..=504))) {
                 via = None;
-            } else if backup && !tried_curl && why.transport() {
-                backup=false;
-            } else if !tried_node
-                && matches!(
-                    why,
-                    Failure::Tls | Failure::Interrupted | Failure::Unavailable
-                )
-            {
-                tried_node=true;
-                backup = true;
+            } else if !retried_fresh && matches!(why, Failure::Tls | Failure::Interrupted) {
+                retried_fresh = true;
+                fresh = true;
                 via = None;
             } else if why == Failure::Http(403)
                 || (why == Failure::Html && ua == UA_BROWSER && !apk)

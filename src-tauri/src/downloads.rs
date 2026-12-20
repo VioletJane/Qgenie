@@ -5,12 +5,11 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{
         atomic::{AtomicU8, Ordering},
         Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub mod android;
@@ -252,41 +251,19 @@ fn cache_disk_and_lock() {
     fs::remove_dir(dir).unwrap();
 }
 
-fn header_total(headers: &Path, offset: u64) -> Option<u64> {
-    let mut buf = Vec::new();
-    File::open(headers)
-        .ok()?
-        .take(65536)
-        .read_to_end(&mut buf)
-        .ok()?;
-    let text = String::from_utf8_lossy(&buf).to_ascii_lowercase();
-    let last = text.lines().rev().find(|l| l.starts_with("http/"))?;
-    let last = &text[text.rfind(last)?..];
-    if !last.contains("\r\n\r\n") {
-        return None;
-    }
-    match last.split_whitespace().nth(1)? {
-        "200" => last
-            .lines()
-            .find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok()),
-        "206" => last.lines().find_map(|l| {
-            let r = l
-                .strip_prefix("content-range:")?
-                .trim()
-                .strip_prefix("bytes ")?;
-            let (range, total) = r.split_once('/')?;
-            if range.split_once('-')?.0.parse::<u64>().ok()? != offset {
-                return None;
-            }
-            total.parse().ok()
-        }),
-        _ => None,
-    }
+enum TransferMsg {
+    Headers {
+        status: u16,
+        content_len: Option<u64>,
+        content_range: Option<String>,
+    },
+    Data(Vec<u8>),
+    End,
+    Err(crate::http::NetError),
 }
 
 fn transfer(p: &Package, dir: &Path, stop: &AtomicU8, progress: &Progress) -> Result<(), String> {
     let part = dir.join("download.part");
-    let headers = dir.join("headers.tmp");
     let mut retries = 0;
     let mut restarted = false;
     let mut url = p.url.as_str();
@@ -303,104 +280,224 @@ fn transfer(p: &Package, dir: &Path, stop: &AtomicU8, progress: &Progress) -> Re
         }
         space(dir, p.size.unwrap_or(offset) - offset)?;
         progress("下载中", offset, p.size);
-        let mut cmd = crate::platform::curl()?;
-        let protocol = if cfg!(test) { "=http,https" } else { "=https" };
-        cmd.args([
-            "-q",
-            "-s",
-            "--globoff",
-            "-fL",
-            "--proto",
-            protocol,
-            "--proto-redir",
-            protocol,
-            "--max-redirs",
-            "6",
-            "--connect-timeout",
-            "15",
-            "--speed-limit",
-            "1024",
-            "--speed-time",
-            if p.fallback.is_some() { "18" } else { "45" },
-            "--max-filesize",
-            &MAX.to_string(),
-            "-w",
-            "%{http_code}",
-            "-D",
-        ])
-        .arg(&headers)
-        .arg("-o")
-        .arg(&part);
-        if offset > 0 {
-            cmd.args(["-C", "-"]);
-        }
-        if cfg!(test) {
-            cmd.args(["--noproxy", "*"]);
-        } else {
-            crate::host::apply_curl_proxy(&mut cmd);
+
+        let parsed = reqwest::Url::parse(url).map_err(|_| "下载链接无效".to_string())?;
+        let https_only = !cfg!(test);
+        if (https_only && parsed.scheme() != "https")
+            || !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err("只支持不含用户凭据的安全下载链接".into());
         }
         check(stop)?;
-        if headers.exists() {
-            fs::remove_file(&headers).map_err(io)?;
-        }
-        let mut child = cmd
-            .args(["--", url])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("无法启动 curl：{e}"))?;
-        let mut total = None;
-        let status = loop {
-            let n = len(&part);
-            let known = total.or_else(|| header_total(&headers, offset));
-            let valid = check(stop).and_then(|_| {
-                if n > MAX
-                    || known
-                        .is_some_and(|t| t > MAX || p.size.is_some_and(|expected| expected != t))
-                {
-                    return Err("下载大小超限或与清单不符".into());
+
+        let route = crate::http::web_route();
+        let queued = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let queued_bg = queued.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _pending = crate::http::Pending(crate::http::spawn(async move {
+            let mut active_route = route;
+            let mut resp = loop {
+                let client = match crate::http::component_client(active_route.clone(), https_only) {
+                    Ok(c) => c,
+                    Err(_) => {
+                        let _ = tx.send(TransferMsg::Err(crate::http::NetError::Invalid));
+                        return;
+                    }
+                };
+                let mut req = client.get(parsed.clone());
+                if offset > 0 {
+                    req = req.header("Range", format!("bytes={offset}-"));
                 }
-                if total != known {
-                    space(dir, known.unwrap_or(0).saturating_sub(n))?;
+                match req.send().await {
+                    Ok(r) => break r,
+                    Err(e) => {
+                        if e.is_connect() && active_route.take().is_some() {
+                            continue;
+                        }
+                        let e = e.without_url();
+                        let _ = tx.send(TransferMsg::Err(crate::http::classify(&e)));
+                        return;
+                    }
                 }
-                Ok(())
-            });
-            if let Err(e) = valid {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(e);
+            };
+            let status = resp.status().as_u16();
+            let content_len = resp
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok());
+            let content_range = resp
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            if tx
+                .send(TransferMsg::Headers {
+                    status,
+                    content_len,
+                    content_range,
+                })
+                .is_err()
+            {
+                return;
             }
-            total = known;
-            progress("下载中", n, p.size.or(total));
-            if let Some(s) = child.try_wait().map_err(io)? {
-                break s;
+            if !matches!(status, 200 | 206) || (offset > 0 && status == 200) {
+                let _ = tx.send(TransferMsg::End);
+                return;
             }
-            std::thread::sleep(Duration::from_millis(150));
-        };
-        let mut http = String::new();
-        child
-            .stdout
-            .take()
-            .unwrap()
-            .read_to_string(&mut http)
-            .map_err(io)?;
+            loop {
+                while queued_bg.load(Ordering::Relaxed) > 2 * 1024 * 1024 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                match resp.chunk().await {
+                    Ok(Some(chunk)) => {
+                        queued_bg.fetch_add(chunk.len(), Ordering::Relaxed);
+                        if tx.send(TransferMsg::Data(chunk.to_vec())).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(None) => {
+                        let _ = tx.send(TransferMsg::End);
+                        return;
+                    }
+                    Err(e) => {
+                        let e = e.without_url();
+                        let _ = tx.send(TransferMsg::Err(crate::http::classify(&e)));
+                        return;
+                    }
+                }
+            }
+        }));
+
+        let stall_secs = if p.fallback.is_some() { 18 } else { 45 };
+        let stall_window = Duration::from_secs(stall_secs);
+        let mut last_activity = Instant::now();
+        let mut speed_since = last_activity;
+        let mut speed_bytes = 0u64;
+        let mut http_status = 0u16;
+        let mut known_total: Option<u64> = None;
+        let mut range_invalid = false;
+        let mut net_err: Option<crate::http::NetError> = None;
+        let mut out_file: Option<File> = None;
+        let mut cur_len = offset;
+
+        let abort_err = crate::http::blocking_wait(|| -> Result<(), String> {
+            loop {
+                check(stop)?;
+                if last_activity.elapsed() >= stall_window {
+                    net_err = Some(crate::http::NetError::Timeout);
+                    break;
+                }
+                if out_file.is_some() && speed_since.elapsed() >= stall_window {
+                    if speed_bytes < 1024 * stall_secs {
+                        net_err = Some(crate::http::NetError::Timeout);
+                        break;
+                    }
+                    speed_since = Instant::now();
+                    speed_bytes = 0;
+                }
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        net_err = Some(crate::http::NetError::Interrupted);
+                        break;
+                    }
+                    Ok(TransferMsg::Headers {
+                        status,
+                        content_len,
+                        content_range,
+                    }) => {
+                        http_status = status;
+                        last_activity = Instant::now();
+                        speed_since = last_activity;
+                        if status == 200 && offset == 0 {
+                            known_total = content_len;
+                        } else if status == 206 && offset > 0 {
+                            match content_range
+                                .as_deref()
+                                .and_then(|r| crate::http::parse_content_range(r, offset))
+                            {
+                                Some((end, total))
+                                    if content_len.map_or(true, |cl| end - offset + 1 == cl) =>
+                                {
+                                    known_total = Some(total);
+                                }
+                                _ => {
+                                    range_invalid = true;
+                                    break;
+                                }
+                            }
+                        } else {
+                            continue;
+                        }
+                        if known_total.is_some_and(|t| {
+                            t == 0 || t > MAX || p.size.is_some_and(|expected| expected != t)
+                        }) {
+                            return Err("下载大小超限或与清单不符".into());
+                        }
+                        if let Some(t) = known_total {
+                            space(dir, t.saturating_sub(offset))?;
+                        }
+                        progress("下载中", cur_len, p.size.or(known_total));
+                        let f = if offset > 0 {
+                            File::options().write(true).append(true).open(&part)
+                        } else {
+                            File::create(&part)
+                        }
+                        .map_err(io)?;
+                        out_file = Some(f);
+                    }
+                    Ok(TransferMsg::Data(chunk)) => {
+                        queued.fetch_sub(chunk.len(), Ordering::Relaxed);
+                        check(stop)?;
+                        let next_len = cur_len + chunk.len() as u64;
+                        if next_len > MAX
+                            || p.size.or(known_total).is_some_and(|t| next_len > t)
+                        {
+                            return Err("下载大小超限或与清单不符".into());
+                        }
+                        if let Some(f) = out_file.as_mut() {
+                            f.write_all(&chunk).map_err(io)?;
+                        }
+                        cur_len = next_len;
+                        last_activity = Instant::now();
+                        speed_bytes += chunk.len() as u64;
+                        progress("下载中", cur_len, p.size.or(known_total));
+                        check(stop)?;
+                    }
+                    Ok(TransferMsg::End) => break,
+                    Ok(TransferMsg::Err(e)) => {
+                        net_err = Some(e);
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        });
+        drop(out_file);
+        drop(_pending);
+        abort_err?;
+
         let n = len(&part);
         check(stop)?;
-        if status.success()
+        if net_err.is_none()
+            && !range_invalid
             && n > 0
-            && (http == "200" || http == "206")
-            && p.size.or(total).map_or(true, |t| t == n)
+            && ((http_status == 200 && offset == 0) || (http_status == 206 && offset > 0))
+            && p.size.or(known_total).map_or(true, |t| t == n)
         {
             return Ok(());
         }
         if !restarted
             && offset > 0
-            && (status.code() == Some(33) || http == "416" || http == "200" && status.success())
+            && (range_invalid
+                || http_status == 416
+                || (http_status == 200 && net_err.is_none()))
         {
             restarted = true;
             // A complete partial may have survived shutdown immediately before verification.
-            if http == "416" && checksum(p, &part, stop, progress)? == p.sha256 {
+            if http_status == 416 && checksum(p, &part, stop, progress)? == p.sha256 {
                 return Ok(());
             }
             fs::remove_file(&part).map_err(io)?;
@@ -408,14 +505,15 @@ fn transfer(p: &Package, dir: &Path, stop: &AtomicU8, progress: &Progress) -> Re
         }
         // Large transfers can span multiple short connections. Only reset the
         // failure budget after the server actually continued a partial file.
-        if offset > 0 && http == "206" && n >= offset + (1 << 20) && total.is_some() {
+        if offset > 0 && http_status == 206 && n >= offset + (1 << 20) && known_total.is_some() {
             retries = 0;
         }
         // Keep the original manifest, checksum and partial file across routes.
         if let Some(next) = fallback.take() {
-            if matches!(status.code(), Some(5 | 6 | 7 | 18 | 22 | 28 | 35 | 47 | 52 | 55 | 56 | 60))
-                || status.success() && p.size.is_some_and(|t| n < t)
-            {
+            let incomplete = net_err.is_none()
+                && matches!(http_status, 200 | 206)
+                && p.size.or(known_total).is_some_and(|t| n < t);
+            if net_err.is_some() || http_status >= 400 || incomplete {
                 check(stop)?;
                 progress("切换备用线路", n, p.size);
                 url = next;
@@ -424,17 +522,29 @@ fn transfer(p: &Package, dir: &Path, stop: &AtomicU8, progress: &Progress) -> Re
                 continue;
             }
         }
-        if retries >= 2
-            || !(matches!(status.code(), Some(5 | 6 | 7 | 18 | 28 | 52 | 55 | 56))
-                || matches!(http.as_str(), "408" | "429" | "500" | "502" | "503" | "504"))
-        {
-            return Err(format!(
-                "下载失败（HTTP {http}，curl {}）",
-                status.code().unwrap_or(-1)
-            ));
+        let transient_net = matches!(
+            net_err,
+            Some(
+                crate::http::NetError::Dns
+                    | crate::http::NetError::Connect
+                    | crate::http::NetError::Timeout
+                    | crate::http::NetError::Tls
+                    | crate::http::NetError::Interrupted
+            )
+        );
+        let transient_eof = net_err.is_none()
+            && matches!(http_status, 200 | 206)
+            && p.size.or(known_total).is_some_and(|t| n < t);
+        let transient_http = matches!(http_status, 408 | 429 | 500 | 502 | 503 | 504);
+        if retries >= 2 || !(transient_net || transient_eof || transient_http) {
+            return Err(if http_status > 0 {
+                format!("下载失败（HTTP {http_status}）")
+            } else {
+                format!("下载失败（{:?}）", net_err.unwrap_or(crate::http::NetError::Interrupted))
+            });
         }
         retries += 1;
-        progress("准备重试", n, p.size.or(total));
+        progress("准备重试", n, p.size.or(known_total));
         for _ in 0..10 * retries {
             check(stop)?;
             std::thread::sleep(Duration::from_millis(100))

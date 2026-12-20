@@ -65,14 +65,6 @@ pub(crate) fn pid_alive(pid:u32)->bool {
 #[cfg(not(any(target_os="linux", windows)))]
 pub(crate) fn pid_alive(_:u32)->bool { true }
 
-pub(crate) fn curl() -> Result<Command,String> {
-    #[cfg(windows)]
-    return Ok(background(PathBuf::from(std::env::var_os("SystemRoot")
-        .ok_or("缺少 Windows 系统目录")?).join("System32/curl.exe")));
-    #[cfg(not(windows))]
-    Ok(background("curl"))
-}
-
 pub(crate) fn kill_pid(pid: u32) {
     if pid <= 1 || pid > i32::MAX as u32 {
         return;

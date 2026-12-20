@@ -224,3 +224,41 @@ fn stop_during_real_transfer_preserves_only_paused_partial() {
         assert!(!tmp.0.join("headers.tmp").exists());
     }
 }
+
+#[test]
+fn http_416_verifies_complete_part_and_restarts_bad_range() {
+    // 1) Already-complete download.part receiving 416 publishes verified package directly
+    let tmp = Tmp::new();
+    let (url, t1) = serve(vec![("416 Range Not Satisfiable\r\nContent-Length: 0", "")]);
+    let mut p = package(b"abcdef");
+    p.url = url;
+    p.size = None;
+    fs::write(tmp.0.join("download.part"), b"abcdef").unwrap();
+    let out = run(&p, &tmp.0, &AtomicU8::new(0), &idle).unwrap();
+    assert_eq!(fs::read(out).unwrap(), b"abcdef");
+    assert_eq!(t1.join().unwrap().len(), 1);
+
+    // 2) Server sending mismatched 206 Content-Range restarts cleanly from byte 0 without appending
+    let tmp2 = Tmp::new();
+    let (url2, t2) = serve(vec![
+        ("206 Partial Content\r\nContent-Length: 6\r\nContent-Range: bytes 0-5/6", "abcdef"),
+        ("200 OK\r\nContent-Length: 6", "abcdef"),
+    ]);
+    let mut p2 = package(b"abcdef");
+    p2.url = url2;
+    fs::write(tmp2.0.join("download.part"), b"abc").unwrap();
+    let out2 = run(&p2, &tmp2.0, &AtomicU8::new(0), &idle).unwrap();
+    assert_eq!(fs::read(out2).unwrap(), b"abcdef");
+    let reqs = t2.join().unwrap();
+    assert!(reqs[0].to_lowercase().contains("range: bytes=3-"));
+    assert!(!reqs[1].to_lowercase().contains("range:"));
+
+    // 3) Manifest size mismatch is rejected immediately and never published
+    let tmp3 = Tmp::new();
+    let (url3, t3) = serve(vec![("200 OK\r\nContent-Length: 99", "")]);
+    let mut p3 = package(b"abcdef");
+    p3.url = url3;
+    assert!(run(&p3, &tmp3.0, &AtomicU8::new(0), &idle).unwrap_err().contains("不符"));
+    assert!(!tmp3.0.join("package.bin").exists());
+    t3.join().unwrap();
+}

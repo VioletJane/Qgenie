@@ -125,11 +125,13 @@ fn 豌豆荚页面下载与识别() {
         ua: ANDROID,
         progress: &|_|{},
         cancelled: &||false,
+        idle_first: Duration::from_secs(10),
+        idle_body: Duration::from_secs(20),
         deadline: Instant::now() + Duration::from_secs(20),
     };
-    let mime = req.node().unwrap();
+    let mime = req.fetch(None, true, None).unwrap();
     let (kind, size) = inspect(&temp.0, "mobile.html", mime.split(';').next().unwrap()).unwrap();
-    println!("Node 直连：{kind} {size} 字节");
+    println!("独立直连：{kind} {size} 字节");
     assert_eq!(kind, "网页");
 }
 
@@ -177,7 +179,7 @@ fn 代理断开后优先直连再切换备用下载器() {
         Some(&(proxy, vec![])),
     )
     .unwrap();
-    assert!(result.contains("Node 直连"), "{result}");
+    assert!(result.contains("代理失败后直连"), "{result}");
     let req = requests.join().unwrap();
     assert_eq!(req.len(), 3);
     assert!(req[2].contains("referer: https://example.com/"));
@@ -239,12 +241,15 @@ fn 中断传输必须校验续传范围() {
 
 #[test]
 fn 错误分类与大小限制() {
-    assert_eq!(Failure::curl(Some(35), 0), Failure::Tls);
-    assert_eq!(Failure::curl(Some(60), 0), Failure::Certificate);
-    assert_eq!(Failure::curl(Some(6), 0), Failure::Dns);
+    assert_eq!(Failure::from_net(crate::http::NetError::Tls), Failure::Tls);
     assert_eq!(
-        Failure::node("UNABLE_TO_VERIFY_LEAF_SIGNATURE"),
+        Failure::from_net(crate::http::NetError::Certificate),
         Failure::Certificate
+    );
+    assert_eq!(Failure::from_net(crate::http::NetError::Dns), Failure::Dns);
+    assert_eq!(
+        Failure::from_net(crate::http::NetError::ProxyAuth),
+        Failure::Http(407)
     );
     let dir = Sandbox::new();
     let (url, _) = server(vec![
@@ -301,13 +306,13 @@ fn routes_are_scoped_and_reversible(){
     let url="https://github.com/test/file";
     let order=|id|m.order([id;32],url)[0].0.clone();
     assert_eq!(order(0),"直连");
-    m.record([0;32],"直连",false,false);
+    m.record([0;32],"直连",false);
     assert_ne!(order(0),"直连");
-    m.record([0;32],"https://gh-proxy.com",true,false);
+    m.record([0;32],"https://gh-proxy.com",true);
     assert_eq!(order(0),"https://gh-proxy.com");
     assert_eq!(Memory::default().order([0;32],url)[0].0,"https://gh-proxy.com");
     assert_eq!(order(1),"直连");
-    m.record([0;32],"https://gh-proxy.com",false,false);
+    m.record([0;32],"https://gh-proxy.com",false);
     assert_eq!(order(0),"https://ghproxy.net");
 }
 
@@ -333,5 +338,75 @@ fn one_second_deadline_reports_bytes_and_keeps_original(){
     assert!(seen.load(Ordering::Relaxed)>0);
     assert_eq!(fs::read_to_string(path).unwrap(),"old");
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(),1);
+    worker.join().unwrap();
+}
+
+#[test]
+fn server_ignoring_range_or_weak_etag_never_corrupts_output() {
+    let dir = Sandbox::new();
+    // 1) Server ignores Range / If-Range mismatch and returns 200 OK full body -> overwrites cleanly from 0
+    let first = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n1234";
+    let full_v2 = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nETag: \"v2\"\r\nConnection: close\r\n\r\nNEW_DATA";
+    let (url, reqs) = server(vec![first, full_v2]);
+    let msg = download(&url, Some("replaced.bin"), None, &dir.0, None).unwrap();
+    let r = reqs.join().unwrap();
+    assert!(r[1].contains("range: bytes=4-") && r[1].contains("if-range: \"v1\""));
+    assert_eq!(fs::read(dir.0.join("replaced.bin")).unwrap(), b"NEW_DATA");
+    assert!(msg.contains("SHA256"));
+
+    // 2) Weak ETag W/"..." must never be used for If-Range byte-range splicing
+    let weak = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nETag: W/\"v1\"\r\nConnection: close\r\n\r\n1234";
+    let (url2, reqs2) = server(vec![weak, GOOD]);
+    download(&url2, Some("weak.txt"), None, &dir.0, None).unwrap();
+    let r2 = reqs2.join().unwrap();
+    assert!(!r2[1].contains("if-range:"));
+    assert_eq!(fs::read(dir.0.join("weak.txt")).unwrap(), b"test");
+
+    // 3) Invalid 206 Content-Range (wrong offset) is rejected and preserves existing target
+    let bad_206 = "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 0-3/8\r\nETag: \"v1\"\r\nConnection: close\r\n\r\nXXXX";
+    let (url3, _) = server(vec![first, bad_206, first, bad_206]);
+    assert!(download(&url3, Some("replaced.bin"), None, &dir.0, None).is_err());
+    assert_eq!(fs::read(dir.0.join("replaced.bin")).unwrap(), b"NEW_DATA");
+}
+
+#[test]
+fn redirect_safety_and_idle_stall_timeout_clean_up_temp_files() {
+    let dir = Sandbox::new();
+    // Unsafe redirect scheme is rejected
+    let (bad_url, h1) = server(vec![
+        "HTTP/1.1 302 Found\r\nLocation: file:///C:/Windows/win.ini\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    ]);
+    let err = download(&bad_url, Some("bad.bin"), None, &dir.0, None).unwrap_err();
+    assert!(err.contains("重定向"), "{err}");
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    h1.join().unwrap();
+
+    // Idle stall timeout aborts promptly when body stops sending bytes
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stall_url = format!("http://{}/stall", socket.local_addr().unwrap());
+    let worker = thread::spawn(move || {
+        let (mut s, _) = socket.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = s.read(&mut buf);
+        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\n\r\nabcd").unwrap();
+        thread::sleep(Duration::from_millis(450));
+    });
+    let temp = Temp::create(&dir.0).unwrap();
+    let req = Request {
+        url: &stall_url,
+        referer: None,
+        part: &temp.0,
+        deadline: Instant::now() + Duration::from_secs(5),
+        idle_first: Duration::from_millis(300),
+        idle_body: Duration::from_millis(120),
+        cancelled: &|| false,
+        ua: UA_BROWSER,
+        progress: &|_| {},
+    };
+    let start = Instant::now();
+    assert_eq!(req.fetch(None, false, None), Err(Failure::Timeout));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    drop(temp);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
     worker.join().unwrap();
 }

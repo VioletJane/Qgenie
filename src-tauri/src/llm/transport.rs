@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::http::{IO, Route};
+use crate::http::{spawn, Pending, Route};
 thread_local! {static ROUTE:std::cell::RefCell<Option<Route>>=const { std::cell::RefCell::new(None) };}
 pub(crate) struct RouteGuard(Option<Route>, std::marker::PhantomData<std::rc::Rc<()>>);
 impl Drop for RouteGuard {
@@ -68,12 +68,6 @@ enum Event {
     End,
     Error(bool, &'static str),
 }
-struct Pending(tokio::task::JoinHandle<()>);
-impl Drop for Pending {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
 
 pub(super) fn send(
     method: &str,
@@ -101,7 +95,8 @@ pub(super) fn send(
     if url.host_str() == Some("127.0.0.1") && ROUTE.with_borrow(|r| r.is_none()) {
         proxy = None;
     }
-    'route: loop {
+    crate::http::blocking_wait(|| {
+        'route: loop {
         let started = Instant::now();
         let timeout = Duration::from_secs(remaining()?.max(1));
         let pool = pool(&url, headers, proxy.clone())?;
@@ -120,7 +115,7 @@ pub(super) fn send(
             req = req.header("Content-Type", "application/json").body(data);
         }
         let (tx, rx) = mpsc::channel();
-        let _pending = Pending(IO.spawn(async move {
+        let _pending = Pending(spawn(async move {
             let ms = || started.elapsed().as_millis() as u64;
             let mut resp = match req.send().await {
                 Ok(r) => r,
@@ -272,9 +267,10 @@ pub(super) fn send(
                 super::extract_error_message(&text)
             ));
         }
-        if stream && !finished && !text.is_empty() {
-            line(&text)?;
+            if stream && !finished && !text.is_empty() {
+                line(&text)?;
+            }
+            return Ok((text, started.elapsed().as_millis() as u64));
         }
-        return Ok((text, started.elapsed().as_millis() as u64));
-    }
+    })
 }

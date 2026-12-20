@@ -1,19 +1,58 @@
-//! 共享网络运行时与连接配置。模型和公开网页隔离连接池和请求头。
+//! 共享网络传输与连接隔离：复用进程级异步运行时，按用途、源站认证头与代理隔离连接池。
 use reqwest::{Client, Url};
-use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, LazyLock, Mutex};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Mutex};
 use std::time::{Duration, Instant};
 
-pub(crate) static IO: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("qgenie-http")
-        .enable_all()
-        .build()
-        .expect("HTTP runtime")
-});
+pub(crate) use crate::bridge::spawn;
 pub(crate) type Route = Option<(String, Vec<String>)>;
 
+pub(crate) struct Pending<T = ()>(pub tokio::task::JoinHandle<T>);
+impl<T> Drop for Pending<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// 当同步 HTTP 等待意外运行在同一个多线程 Tokio 工作线程上时，先将当前工作线程让出为阻塞态，
+/// 避免有限工作线程（如服务端 2 线程）因等待自身派发的网络任务而饥饿死锁。
+pub(crate) fn blocking_wait<R>(f: impl FnOnce() -> R) -> R {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) enum Purpose {
+    Web,
+    Component,
+    Fetch,
+    Mcp,
+    Plugin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NetError {
+    Timeout,
+    Redirect,
+    Dns,
+    Certificate,
+    Tls,
+    ProxyAuth,
+    Connect,
+    Interrupted,
+    Invalid,
+}
+
 pub(crate) fn builder(proxy: Route) -> Result<reqwest::ClientBuilder, String> {
+    #[cfg(unix)]
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
     let mut builder = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -30,45 +69,255 @@ pub(crate) fn builder(proxy: Route) -> Result<reqwest::ClientBuilder, String> {
     Ok(builder)
 }
 
-static WEB: Mutex<Option<(Route, Client)>> = Mutex::new(None);
+pub(crate) fn safe_redirect(max: usize, https_only: bool) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |a| {
+        let url = a.url();
+        let allowed = if https_only {
+            url.scheme() == "https"
+        } else {
+            matches!(url.scheme(), "http" | "https")
+        };
+        if a.previous().len() > max
+            || !allowed
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.as_str().chars().any(char::is_control)
+            || (url.scheme() == "http" && a.previous().iter().any(|p| p.scheme() == "https"))
+        {
+            return a.error("不安全的跳转或跳转次数过多");
+        }
+        a.follow()
+    })
+}
 
-fn web_client(route: Route) -> Result<Client, String> {
-    let mut cache = WEB.lock().map_err(|_| "网页连接池不可用")?;
-    if let Some((key, client)) = cache.as_ref() {
-        if key == &route { return Ok(client.clone()); }
+pub(crate) fn build_client(purpose: Purpose, route: Route, https_only: bool) -> Result<Client, String> {
+    let (connect_secs, redirects) = match purpose {
+        Purpose::Web => (5, Some(8)),
+        Purpose::Component => (15, Some(6)),
+        Purpose::Fetch => (6, Some(8)),
+        Purpose::Mcp => (10, None),
+        Purpose::Plugin => (5, None),
+    };
+    let mut b = builder(route)?
+        .connect_timeout(Duration::from_secs(connect_secs))
+        .referer(false);
+    if let Some(max) = redirects {
+        b = b.redirect(safe_redirect(max, https_only));
     }
-    let client = builder(route.clone())?
-        .connect_timeout(Duration::from_secs(5))
-        .referer(false)
-        .redirect(reqwest::redirect::Policy::custom(|a| {
-            let url = a.url();
-            if a.previous().len() > 8 || !matches!(url.scheme(), "http" | "https")
-                || !url.username().is_empty() || url.password().is_some()
-                || (url.scheme() == "http" && a.previous().last().is_some_and(|p| p.scheme() == "https"))
-            { return a.error("不安全的跳转或跳转次数过多"); }
-            a.follow()
-        }))
-        .build().map_err(|_| "无法初始化网页连接")?;
-    *cache = Some((route, client.clone()));
+    b.build().map_err(|_| "无法初始化网络连接".into())
+}
+
+static CLIENTS: Mutex<VecDeque<([u8; 32], Client)>> = Mutex::new(VecDeque::new());
+
+pub(crate) fn pooled_client(
+    purpose: Purpose,
+    origin: &str,
+    headers: &BTreeMap<String, String>,
+    route: Route,
+    https_only: bool,
+) -> Result<Client, String> {
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&(purpose, origin, headers, &route, https_only)).unwrap());
+    let key: [u8; 32] = hash.finalize().into();
+    {
+        let mut cache = CLIENTS.lock().map_err(|_| "网络连接池不可用")?;
+        if let Some(i) = cache.iter().position(|(k, _)| k == &key) {
+            let entry = cache.remove(i).unwrap();
+            let client = entry.1.clone();
+            cache.push_back(entry);
+            return Ok(client);
+        }
+    }
+    let client = build_client(purpose, route, https_only)?;
+    let mut cache = CLIENTS.lock().map_err(|_| "网络连接池不可用")?;
+    if let Some(i) = cache.iter().position(|(k, _)| k == &key) {
+        let entry = cache.remove(i).unwrap();
+        let existing = entry.1.clone();
+        cache.push_back(entry);
+        return Ok(existing);
+    }
+    if cache.len() >= 24 {
+        cache.pop_front();
+    }
+    cache.push_back((key, client.clone()));
     Ok(client)
 }
 
-fn network_error(e: reqwest::Error) -> String {
+fn web_client(route: Route) -> Result<Client, String> {
+    pooled_client(Purpose::Web, "", &BTreeMap::new(), route, false)
+}
+
+pub(crate) fn component_client(route: Route, https_only: bool) -> Result<Client, String> {
+    pooled_client(Purpose::Component, "", &BTreeMap::new(), route, https_only)
+}
+
+pub(crate) fn fetch_client(route: Route, https_only: bool) -> Result<Client, String> {
+    pooled_client(Purpose::Fetch, "", &BTreeMap::new(), route, https_only)
+}
+
+pub(crate) fn mcp_client(
+    url: &Url,
+    headers: &BTreeMap<String, String>,
+    route: Route,
+) -> Result<Client, String> {
+    pooled_client(Purpose::Mcp, &url.origin().ascii_serialization(), headers, route, false)
+}
+
+pub(crate) fn plugin_client(route: Route) -> Result<Client, String> {
+    pooled_client(Purpose::Plugin, "", &BTreeMap::new(), route, false)
+}
+
+pub(crate) fn classify(err: &reqwest::Error) -> NetError {
     use std::error::Error;
-    if e.is_timeout() { return "网络请求超时".into(); }
-    if e.is_redirect() { return "网页重定向次数过多或跳转不安全".into(); }
-    let mut cause = e.source();
+    if err.is_redirect() {
+        return NetError::Redirect;
+    }
+    if err.is_builder() {
+        return NetError::Invalid;
+    }
+    if err.is_dns() {
+        return NetError::Dns;
+    }
+    let mut cause = err.source();
     while let Some(c) = cause {
-        let msg = c.to_string().to_lowercase();
-        if msg.contains("dns") || msg.contains("11001") || msg.contains("lookup address") {
-            return "域名解析失败，请检查 DNS".into();
+        let msg = c.to_string().to_ascii_lowercase();
+        if msg.contains("407")
+            || (msg.contains("proxy") && msg.contains("auth"))
+            || (msg.contains("socks")
+                && (msg.contains("auth") || msg.contains("rejected") || msg.contains("password")))
+        {
+            return NetError::ProxyAuth;
         }
-        if ["tls","certificate","证书","ssl"].iter().any(|s| msg.contains(s)) {
-            return "TLS 握手或证书校验失败".into();
+        if msg.contains("dns")
+            || msg.contains("11001")
+            || msg.contains("lookup address")
+            || msg.contains("no such host")
+            || msg.contains("name or service not known")
+            || msg.contains("temporary failure in name resolution")
+        {
+            return NetError::Dns;
+        }
+        if [
+            "certificate",
+            "cert",
+            "证书",
+            "untrusted",
+            "unknownissuer",
+            "unknown ca",
+            "self signed",
+            "self-signed",
+            "expired",
+            "revoked",
+            "0x80092012",
+            "0x80092013",
+            "0x800b0101",
+            "0x800b0109",
+            "0x800b010a",
+            "0x800b010f",
+        ]
+        .iter()
+        .any(|s| msg.contains(s))
+        {
+            return NetError::Certificate;
+        }
+        if ["tls", "ssl", "handshake", "schannel", "cipher", "alert"]
+            .iter()
+            .any(|s| msg.contains(s))
+        {
+            return NetError::Tls;
         }
         cause = c.source();
     }
-    if e.is_connect() { "连接失败，请检查网络或代理" } else { "网页响应中断" }.into()
+    if err.is_timeout() {
+        return NetError::Timeout;
+    }
+    if err.is_connect() {
+        return NetError::Connect;
+    }
+    NetError::Interrupted
+}
+
+pub(crate) fn parse_content_range(value: &str, expected_offset: u64) -> Option<(u64, u64)> {
+    let trimmed = value.trim();
+    if trimmed.len() <= 6 || !trimmed.as_bytes()[..6].eq_ignore_ascii_case(b"bytes ") {
+        return None;
+    }
+    let (span, total_str) = trimmed[6..].trim().split_once('/')?;
+    let (start_str, end_str) = span.split_once('-')?;
+    let start: u64 = start_str.trim().parse().ok()?;
+    let end: u64 = end_str.trim().parse().ok()?;
+    let total: u64 = total_str.trim().parse().ok()?;
+    if start != expected_offset || start > end || end >= total {
+        return None;
+    }
+    Some((end, total))
+}
+
+pub(crate) fn probe_proxy(full_url: &str, probes: &[&str]) -> Result<u16, String> {
+    let client = builder(Some((full_url.to_string(), Vec::new())))?
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .map_err(|_| "代理客户端初始化失败".to_string())?;
+    let socks = full_url.to_ascii_lowercase().starts_with("socks");
+    let mut last_err = String::new();
+    for &probe_url in probes {
+        let target = probe_url.to_string();
+        let cli = client.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let _pending = Pending(spawn(async move {
+            let res = cli
+                .head(&target)
+                .timeout(Duration::from_secs(6))
+                .send()
+                .await;
+            let _ = tx.send(res);
+        }));
+        let res = blocking_wait(|| rx.recv_timeout(Duration::from_secs(7)));
+        match res {
+            Ok(Ok(resp)) => {
+                let code = resp.status().as_u16();
+                if code == 407 {
+                    return Err("代理认证失败（HTTP 407），请检查用户名和密码".into());
+                }
+                if (200..400).contains(&code) {
+                    return Ok(code);
+                }
+                last_err = format!("HTTP {code}");
+            }
+            Ok(Err(e)) => {
+                let e = e.without_url();
+                match classify(&e) {
+                    NetError::ProxyAuth => {
+                        return Err(if socks {
+                            "SOCKS5 认证失败，请检查用户名和密码"
+                        } else {
+                            "代理认证失败（HTTP 407），请检查用户名和密码"
+                        }
+                        .into());
+                    }
+                    NetError::Timeout => last_err = "连接超时或无响应".into(),
+                    NetError::Certificate | NetError::Tls => last_err = "TLS 握手或证书校验失败".into(),
+                    NetError::Dns => last_err = "域名解析失败".into(),
+                    _ => last_err = "连接失败或无响应".into(),
+                }
+            }
+            Err(_) => last_err = "连接超时或无响应".into(),
+        }
+    }
+    Err(format!("经代理访问失败：{last_err}"))
+}
+
+fn network_error(e: reqwest::Error) -> String {
+    let e = e.without_url();
+    match classify(&e) {
+        NetError::Timeout => "网络请求超时".into(),
+        NetError::Redirect => "网页重定向次数过多或跳转不安全".into(),
+        NetError::Dns => "域名解析失败，请检查 DNS".into(),
+        NetError::Certificate | NetError::Tls => "TLS 握手或证书校验失败".into(),
+        NetError::ProxyAuth => "代理需要认证".into(),
+        NetError::Connect => "连接失败，请检查网络或代理".into(),
+        NetError::Interrupted | NetError::Invalid => "网页响应中断".into(),
+    }
 }
 
 pub fn address(value: &str) -> Result<Url, String> {
@@ -110,7 +359,7 @@ fn request_page(url:Url,referer:Option<&str>,timeout:Duration,cancel:&AtomicBool
     if cancel.load(Ordering::Relaxed) { return Err("已取消".into()); }
     let referer = referer.filter(|r| !r.trim().is_empty()).map(|r| address(r.trim())).transpose()?;
     let (tx, rx) = mpsc::sync_channel(1);
-    let task = IO.spawn(async move {
+    let _pending = Pending(spawn(async move {
         let result = async {
             let client = match route {
                 Some(route) => web_client(route)?,
@@ -124,10 +373,9 @@ fn request_page(url:Url,referer:Option<&str>,timeout:Duration,cancel:&AtomicBool
             read_page(request).await
         }.await;
         let _ = tx.send(result);
-    });
-    loop {
+    }));
+    blocking_wait(|| loop {
         if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
-            task.abort();
             return Err(if cancel.load(Ordering::Relaxed) { "已取消" } else { "网络请求超时" }.into());
         }
         match rx.recv_timeout(Duration::from_millis(40)) {
@@ -135,7 +383,7 @@ fn request_page(url:Url,referer:Option<&str>,timeout:Duration,cancel:&AtomicBool
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err("网络任务异常结束".into()),
             Err(_) => {}
         }
-    }
+    })
 }
 
 pub fn public_host(url:&Url) -> Option<&str> {
@@ -172,6 +420,9 @@ async fn read_page(request: reqwest::RequestBuilder) -> Result<Page,String> {
     const MAX: usize = 2 * 1024 * 1024;
     let mut response = request.send().await.map_err(network_error)?;
     let status = response.status();
+    if status.is_redirection() {
+        return Err("网页重定向次数过多或跳转不安全".into());
+    }
     if !status.is_success() {
         let hint = match status.as_u16() {
             401 | 403 => "站点拒绝访问",
@@ -277,5 +528,158 @@ mod tests {
                 assert!(started.elapsed() < Duration::from_secs(2));
             });
         }
+    }
+
+    #[test]
+    fn isolates_pools_by_purpose_proxy_and_auth_while_reusing_same_key() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = Url::parse(&format!("http://{addr}/item")).unwrap();
+        let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = accepted.clone();
+        let server = thread::spawn(move || {
+            let mut workers = Vec::new();
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                count.fetch_add(1, Ordering::SeqCst);
+                workers.push(thread::spawn(move || {
+                    stream.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
+                    loop {
+                        let mut buf = [0u8; 2048];
+                        match stream.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                if write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }));
+            }
+            for w in workers {
+                let _ = w.join();
+            }
+        });
+
+        let mut h_a = BTreeMap::new();
+        h_a.insert("Authorization".into(), "Bearer alpha".into());
+        let mut h_b = BTreeMap::new();
+        h_b.insert("Authorization".into(), "Bearer beta".into());
+
+        let send_once = |client: Client| {
+            let target = url.clone();
+            let (tx, rx) = mpsc::sync_channel(1);
+            let _p = Pending(spawn(async move {
+                let r = client.get(target).send().await.unwrap().text().await.unwrap();
+                let _ = tx.send(r);
+            }));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "ok");
+        };
+
+        // Same MCP origin + headers + route reuses the same pooled socket (connection #1)
+        send_once(mcp_client(&url, &h_a, None).unwrap());
+        send_once(mcp_client(&url, &h_a, None).unwrap());
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+        // Different auth header opens a separate connection (#2)
+        send_once(mcp_client(&url, &h_b, None).unwrap());
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
+
+        // Different purpose (Fetch vs Component) each isolates its own pool (#3 and #4)
+        send_once(fetch_client(None, false).unwrap());
+        assert_eq!(accepted.load(Ordering::SeqCst), 3);
+        send_once(component_client(None, false).unwrap());
+        assert_eq!(accepted.load(Ordering::SeqCst), 4);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn redirect_safety_content_range_and_proxy_probe_guards() {
+        assert_eq!(parse_content_range("bytes 4-7/8", 4), Some((7, 8)));
+        assert_eq!(parse_content_range("BYTES 0-0/1", 0), Some((0, 1)));
+        for bad in ["bytes 3-7/8", "bytes 4-8/8", "bytes 5-4/8", "bytes 4-7/*", "items 4-7/8"] {
+            assert_eq!(parse_content_range(bad, 4), None, "{bad}");
+        }
+
+        // Unsafe redirect to file:// is blocked
+        let bad_redir = TcpListener::bind("127.0.0.1:0").unwrap();
+        let bad_url = address(&format!("http://{}/", bad_redir.local_addr().unwrap())).unwrap();
+        let t1 = thread::spawn(move || {
+            let (mut s, _) = bad_redir.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            s.write_all(b"HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        let err = page(bad_url, None, Duration::from_secs(2), &AtomicBool::new(false)).unwrap_err();
+        assert!(err.contains("重定向") || err.contains("不安全"), "{err}");
+        t1.join().unwrap();
+
+        // Proxy probe: 407 auth failure masks credentials, 204 succeeds
+        let proxy_407 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_407_url = format!("http://alice:S3cr3tPass@{}", proxy_407.local_addr().unwrap());
+        let t2 = thread::spawn(move || {
+            let (mut s, _) = proxy_407.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            s.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        let probe_err = probe_proxy(&proxy_407_url, &["http://example.com/generate_204"]).unwrap_err();
+        assert!(probe_err.contains("407") && !probe_err.contains("S3cr3tPass"), "{probe_err}");
+        t2.join().unwrap();
+
+        let proxy_204 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_204_url = format!("http://{}", proxy_204.local_addr().unwrap());
+        let t3 = thread::spawn(move || {
+            let (mut s, _) = proxy_204.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            s.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        assert_eq!(probe_proxy(&proxy_204_url, &["http://example.com/generate_204"]).unwrap(), 204);
+        t3.join().unwrap();
+    }
+
+    #[test]
+    fn concurrent_sync_waits_on_shared_runtime_never_starve_workers() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let mut workers = Vec::new();
+            for _ in 0..8 {
+                let (mut s, _) = listener.accept().unwrap();
+                workers.push(thread::spawn(move || {
+                    let mut buf = [0u8; 1024];
+                    let _ = s.read(&mut buf);
+                    thread::sleep(Duration::from_millis(25));
+                    let _ = s.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    );
+                }));
+            }
+            for w in workers {
+                let _ = w.join();
+            }
+        });
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let started = Instant::now();
+        // Deliberately invoke synchronous `page()` directly inside 8 tasks on the shared Tokio runtime
+        for _ in 0..8 {
+            let u = address(&base).unwrap();
+            let tx = done_tx.clone();
+            drop(spawn(async move {
+                let res = page(u, None, Duration::from_secs(3), &AtomicBool::new(false))
+                    .map(|p| p.body);
+                let _ = tx.send(res);
+            }));
+        }
+        drop(done_tx);
+        for _ in 0..8 {
+            let res = done_rx.recv_timeout(Duration::from_secs(3)).expect("shared runtime starved");
+            assert_eq!(res.unwrap(), "ok");
+        }
+        assert!(started.elapsed() < Duration::from_secs(2));
+        server.join().unwrap();
     }
 }

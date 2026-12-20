@@ -230,39 +230,80 @@ fn parse_for(xml: &str, folder: &str, development: bool) -> Result<Vec<Item>, St
     }
     Ok(out)
 }
+const MAX_CATALOG_BYTES: usize = 4 * 1024 * 1024;
+
+fn fetch_xml(url: &str, label: &str, timeout: Duration) -> Result<String, String> {
+    let parsed = crate::http::address(url)?;
+    let https_only = !cfg!(test);
+    if https_only && parsed.scheme() != "https" {
+        return Err("Android 仓库清单仅支持 HTTPS".into());
+    }
+    let route = crate::http::web_route();
+    let label_owned = label.to_owned();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _pending = crate::http::Pending(crate::http::spawn(async move {
+        let res = async {
+            let mut active_route = route;
+            let mut resp = loop {
+                let client = crate::http::component_client(active_route.clone(), https_only)?;
+                match client
+                    .get(parsed.clone())
+                    .timeout(timeout)
+                    .send()
+                    .await
+                {
+                    Ok(r) => break r,
+                    Err(e) => {
+                        if e.is_connect() && active_route.take().is_some() {
+                            continue;
+                        }
+                        return Err(format!("无法获取 {label_owned}，请检查网络和代理"));
+                    }
+                }
+            };
+            let status = resp.status();
+            if !status.is_success() {
+                return Err(format!(
+                    "无法获取 {label_owned}，请检查网络和代理（HTTP {}）",
+                    status.as_u16()
+                ));
+            }
+            if resp.content_length().is_some_and(|n| n > MAX_CATALOG_BYTES as u64) {
+                return Err(format!("{label_owned} 清单超过 4 MiB 上限"));
+            }
+            let mut buf = Vec::new();
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|_| format!("读取 {label_owned} 中断，请检查网络和代理"))?
+            {
+                if buf.len() + chunk.len() > MAX_CATALOG_BYTES {
+                    return Err(format!("{label_owned} 清单超过 4 MiB 上限"));
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            if buf.is_empty() {
+                return Err(format!("{label_owned} 返回空清单"));
+            }
+            String::from_utf8(buf).map_err(|_| "仓库编码错误".to_string())
+        }
+        .await;
+        let _ = tx.send(res);
+    }));
+    crate::http::blocking_wait(|| rx.recv_timeout(timeout + Duration::from_secs(1)))
+        .map_err(|_| format!("获取 {label} 超时，请检查网络和代理"))?
+}
+
 fn fetch(src: (&str, &str)) -> Result<Vec<Item>, String> {
     fetch_for(src, false)
 }
 fn fetch_for((folder, file): (&str, &str), development: bool) -> Result<Vec<Item>, String> {
-    let mut cmd = crate::platform::curl()?;
-    cmd.args([
-        "-q",
-        "-fsS",
-        "--proto",
-        "=https",
-        "--connect-timeout",
-        "8",
-        "--max-time",
-        "25",
-        "--max-filesize",
-        "4194304",
-    ]);
-    crate::host::apply_curl_proxy(&mut cmd);
-    let res = cmd
-        .arg(format!("{BASE}{folder}{file}"))
-        .output()
-        .map_err(io)?;
-    if !res.status.success() {
-        return Err(format!(
-            "无法获取 {folder}{file}，请检查网络和代理（curl {}）",
-            res.status.code().unwrap_or(-1)
-        ));
-    }
-    let xml = std::str::from_utf8(&res.stdout).map_err(|_| "仓库编码错误")?;
+    let label = format!("{folder}{file}");
+    let xml = fetch_xml(&format!("{BASE}{label}"), &label, Duration::from_secs(25))?;
     if development {
-        parse_for(xml, folder, true)
+        parse_for(&xml, folder, true)
     } else {
-        parse(xml, folder)
+        parse(&xml, folder)
     }
 }
 
@@ -707,5 +748,49 @@ mod tests {
                 assert!(items.iter().any(|i| i.api == 36));
             }
         }
+    }
+    #[test]
+    fn loopback_catalog_fetch_and_error_bounds() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let xml = r#"<repository><license id="sdk">terms</license><remotePackage path="platform-tools"><revision><major>35</major></revision><channelRef ref="channel-0"/><uses-license ref="sdk"/><archives><archive><host-os>windows</host-os><complete><size>8</size><url>tools.zip</url><checksum>0123456789abcdef0123456789abcdef01234567</checksum></complete></archive><archive><host-os>linux</host-os><complete><size>8</size><url>tools-linux.zip</url><checksum>0123456789abcdef0123456789abcdef01234567</checksum></complete></archive></archives></remotePackage></repository>"#;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let body_xml = xml.to_string();
+        let server = std::thread::spawn(move || {
+            for idx in 0..3 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf);
+                match idx {
+                    0 => write!(
+                        s,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body_xml.len(),
+                        body_xml
+                    )
+                    .unwrap(),
+                    1 => s
+                        .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .unwrap(),
+                    _ => s
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5000000\r\nConnection: close\r\n\r\n")
+                        .unwrap(),
+                }
+            }
+        });
+
+        let fetched = fetch_xml(&format!("{base}/repository2-3.xml"), "repository2-3.xml", Duration::from_secs(3)).unwrap();
+        let items = parse(&fetched, "").unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "platform-tools");
+
+        let err_503 = fetch_xml(&format!("{base}/repository2-3.xml?key=SECRET"), "repository2-3.xml", Duration::from_secs(3)).unwrap_err();
+        assert!(err_503.contains("HTTP 503") && !err_503.contains("SECRET"), "{err_503}");
+
+        let err_big = fetch_xml(&format!("{base}/repository2-3.xml"), "repository2-3.xml", Duration::from_secs(3)).unwrap_err();
+        assert!(err_big.contains("4 MiB"), "{err_big}");
+        server.join().unwrap();
     }
 }

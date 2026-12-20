@@ -1,7 +1,7 @@
 //! MCP（Model Context Protocol）客户端：支持 stdio 本地进程与 Streamable HTTP 远程服务。
 //!
 //! 设计原则与本项目其余模块一致：
-//!   1. **零新增依赖**：复用 `std::process::Command`、`serde_json` 与系统 `curl`（同 `runner.rs`）。
+//!   1. **零新增依赖**：复用 `std::process::Command`、`serde_json` 与进程内共享 HTTP 连接池。
 //!   2. **生命周期可控**：Windows 下子进程统一 `CREATE_NO_WINDOW` 避免弹黑窗，
 //!      停服/退出时 `taskkill /F /T` 回收整棵进程树（避免 `npx` 留下孤儿 node）。
 //!   3. **不污染内置工具名**：暴露给模型的工具统一命名为 `mcp__<server>__<tool>`，
@@ -265,8 +265,15 @@ fn validate_server(s: &McpServerConfig) -> Result<(), String> {
         }
         "http" => {
             let u = s.url.trim();
-            if !(u.starts_with("http://") || u.starts_with("https://")) {
-                return Err("HTTP 模式地址必须以 http:// 或 https:// 开头".into());
+            let valid = reqwest::Url::parse(u).ok().is_some_and(|p| {
+                matches!(p.scheme(), "http" | "https")
+                    && p.has_host()
+                    && p.username().is_empty()
+                    && p.password().is_none()
+                    && !u.chars().any(char::is_control)
+            });
+            if !valid {
+                return Err("HTTP 模式地址必须是不含账号密码的 http:// 或 https:// 链接".into());
             }
         }
         other => return Err(format!("不支持的传输类型「{other}」（仅支持 stdio / http）")),
@@ -680,11 +687,189 @@ impl StdioClient {
 
 /* ================= Streamable HTTP 传输层 ================= */
 
+const MAX_HTTP_BODY_BYTES: usize = 16 << 20;
+
 struct HttpClient {
     url: String,
     headers: BTreeMap<String, String>,
     session_id: Mutex<Option<String>>,
     next_id: AtomicU64,
+}
+
+fn has_conflicting_rpc_fields(obj: &serde_json::Map<String, Value>) -> bool {
+    !obj.contains_key("method") && obj.contains_key("result") && obj.contains_key("error")
+}
+
+fn is_matching_rpc_response(v: &Value, expect_id: Option<u64>) -> bool {
+    let Some(obj) = v.as_object() else {
+        return false;
+    };
+    if obj.contains_key("method") || obj.contains_key("result") == obj.contains_key("error") {
+        return false;
+    }
+    match expect_id {
+        Some(want) => obj.get("id").and_then(Value::as_u64) == Some(want),
+        None => true,
+    }
+}
+
+fn sanitize_rpc_error(raw: &str) -> String {
+    let mut out = Vec::new();
+    let mut redact_next = false;
+    for tok in raw.split_whitespace() {
+        if redact_next {
+            out.push("[已脱敏]".to_string());
+            redact_next = false;
+            continue;
+        }
+        if tok.eq_ignore_ascii_case("bearer") || tok.eq_ignore_ascii_case("basic") {
+            out.push(tok.to_string());
+            redact_next = true;
+            continue;
+        }
+        if tok.starts_with("http://") || tok.starts_with("https://") {
+            let clean = reqwest::Url::parse(tok)
+                .ok()
+                .map(|u| format!("{}{}", u.origin().ascii_serialization(), u.path()))
+                .unwrap_or_else(|| "[URL]".into());
+            out.push(clean);
+        } else {
+            out.push(tok.to_string());
+        }
+    }
+    out.join(" ").chars().take(240).collect()
+}
+
+fn http_status_hint(code: u16) -> &'static str {
+    match code {
+        401 | 403 => "认证失败或拒绝访问",
+        404 | 410 => "端点不存在",
+        407 => "代理需要认证",
+        429 => "请求过于频繁",
+        500..=599 => "服务端异常",
+        _ => "请求被拒绝",
+    }
+}
+
+/// 单一增量 SSE 解析器：逐字节消费网络分块，兼容跨块 UTF-8、`\r\n`/`\n`/`\r` 混合换行及多行 `data:`，
+/// 仅在完整事件边界严格匹配目标 JSON-RPC `id` 与 `result`/`error` 时尽早返回。
+struct SseDecoder {
+    expect_id: Option<u64>,
+    total_bytes: usize,
+    max_bytes: usize,
+    first_line: bool,
+    prev_cr: bool,
+    line_buf: Vec<u8>,
+    data_buf: String,
+    has_data: bool,
+}
+
+impl SseDecoder {
+    fn new(expect_id: Option<u64>, max_bytes: usize) -> Self {
+        Self {
+            expect_id,
+            total_bytes: 0,
+            max_bytes,
+            first_line: true,
+            prev_cr: false,
+            line_buf: Vec::new(),
+            data_buf: String::new(),
+            has_data: false,
+        }
+    }
+
+    fn flush_event(&mut self) -> Result<Option<Value>, String> {
+        if !self.has_data {
+            return Ok(None);
+        }
+        self.has_data = false;
+        let raw = std::mem::take(&mut self.data_buf);
+        let trimmed = raw.trim();
+        if !trimmed.starts_with('{') {
+            return Ok(None);
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            return Ok(None);
+        };
+        if let Some(obj) = v.as_object() {
+            let id_matches = match self.expect_id {
+                Some(want) => obj.get("id").and_then(Value::as_u64) == Some(want),
+                None => true,
+            };
+            if id_matches && has_conflicting_rpc_fields(obj) {
+                return Err("MCP 响应同时包含 JSON-RPC result 与 error".into());
+            }
+        }
+        Ok(is_matching_rpc_response(&v, self.expect_id).then_some(v))
+    }
+
+    fn process_line(&mut self) -> Result<Option<Value>, String> {
+        let raw = std::mem::take(&mut self.line_buf);
+        let mut line = std::str::from_utf8(&raw)
+            .map_err(|_| "MCP SSE 响应包含无效的 UTF-8 文本".to_string())?;
+        if self.first_line {
+            self.first_line = false;
+            line = line.strip_prefix('\u{feff}').unwrap_or(line);
+        }
+        if line.is_empty() {
+            return self.flush_event();
+        }
+        if line.starts_with(':') {
+            return Ok(None);
+        }
+        let (field, value) = match line.split_once(':') {
+            Some((f, v)) => (f, v.strip_prefix(' ').unwrap_or(v)),
+            None => (line, ""),
+        };
+        if field == "data" {
+            if self.has_data {
+                self.data_buf.push('\n');
+            }
+            self.data_buf.push_str(value);
+            self.has_data = true;
+        }
+        Ok(None)
+    }
+
+    fn feed(&mut self, chunk: &[u8]) -> Result<Option<Value>, String> {
+        self.total_bytes = self.total_bytes.saturating_add(chunk.len());
+        if self.total_bytes > self.max_bytes {
+            return Err("MCP HTTP 响应超过 16 MiB 上限".into());
+        }
+        for &b in chunk {
+            if self.prev_cr {
+                self.prev_cr = false;
+                if b == b'\n' {
+                    continue;
+                }
+            }
+            if b == b'\r' {
+                self.prev_cr = true;
+                if let Some(hit) = self.process_line()? {
+                    return Ok(Some(hit));
+                }
+            } else if b == b'\n' {
+                if let Some(hit) = self.process_line()? {
+                    return Ok(Some(hit));
+                }
+            } else {
+                self.line_buf.push(b);
+            }
+        }
+        Ok(None)
+    }
+
+    fn finish(mut self) -> Result<Value, String> {
+        if !self.line_buf.is_empty() {
+            if let Some(hit) = self.process_line()? {
+                return Ok(hit);
+            }
+        }
+        if let Some(hit) = self.flush_event()? {
+            return Ok(hit);
+        }
+        Err("未能从 MCP HTTP 响应中解析出匹配的 JSON-RPC 结果".into())
+    }
 }
 
 impl HttpClient {
@@ -701,122 +886,223 @@ impl HttpClient {
         &self,
         body: &Value,
         expect_id: Option<u64>,
-        timeout_secs: u64,
+        timeout: Duration,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Option<Value>, String> {
-        let stamp = format!(
-            "{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        );
-        let body_path = std::env::temp_dir().join(format!("qgenie-mcp-{stamp}.json"));
-        let hdr_path = std::env::temp_dir().join(format!("qgenie-mcp-{stamp}.hdr"));
-        std::fs::write(&body_path, body.to_string())
-            .map_err(|e| format!("写 MCP 请求体失败：{e}"))?;
-
-        let mut cmd = crate::platform::background("curl");
-        cmd.args([
-            "-sS",
-            "--ssl-no-revoke",
-            "--max-time",
-            &timeout_secs.max(5).to_string(),
-            "-D",
-        ])
-        .arg(&hdr_path)
-        .args([
-            "-o",
-            "-",
-            "-w",
-            "\n__S__%{http_code}",
-            "-X",
-            "POST",
-            &self.url,
-            "-H",
-            "Content-Type: application/json",
-            "-H",
-            "Accept: application/json, text/event-stream",
-        ]);
-        if let Ok(g) = self.session_id.lock() {
-            if let Some(sid) = g.as_deref() {
-                cmd.args(["-H", &format!("Mcp-Session-Id: {sid}")]);
-            }
-        }
-        for (k, v) in &self.headers {
-            if !k.trim().is_empty() {
-                cmd.args(["-H", &format!("{}: {}", k.trim(), v.trim())]);
-            }
-        }
-        cmd.args(["-d", &format!("@{}", body_path.display())]);
-        let proxy_on = crate::host::apply_curl_proxy(&mut cmd);
-
-        let mut out = cmd.output();
-        let _ = std::fs::remove_file(&body_path);
-        let hdr_txt = std::fs::read_to_string(&hdr_path).unwrap_or_default();
-        let _ = std::fs::remove_file(&hdr_path);
-
-        let mut out = out.map_err(|e| format!("调用 curl 失败：{e}"))?;
-        let mut stdout = String::from_utf8_lossy(&out.stdout).to_string();
-        let mut parsed = match stdout.rsplit_once("\n__S__") {
-            Some((p, s)) => (p.trim().to_string(), s.trim().to_string()),
-            None => (stdout.clone(), "000".into()),
-        };
-
-        // 代理不通时直连回退一次（与 runner.rs 保持一致）
-        if parsed.1 == "000" && proxy_on {
-            let _ = std::fs::write(&body_path, body.to_string());
-            cmd.env("NO_PROXY", "*").env("no_proxy", "*");
-            if let Ok(o2) = cmd.output() {
-                stdout = String::from_utf8_lossy(&o2.stdout).to_string();
-                parsed = match stdout.rsplit_once("\n__S__") {
-                    Some((p, s)) => (p.trim().to_string(), s.trim().to_string()),
-                    None => (stdout.clone(), "000".into()),
-                };
-                out = o2;
-            }
-            let _ = std::fs::remove_file(&body_path);
-        }
-
-        // 记录服务器返回的 Mcp-Session-Id
-        for line in hdr_txt.lines() {
-            if let Some((k, v)) = line.split_once(':') {
-                if k.trim().eq_ignore_ascii_case("mcp-session-id") {
-                    let sid = v.trim();
-                    if !sid.is_empty() {
-                        if let Ok(mut g) = self.session_id.lock() {
-                            *g = Some(sid.to_string());
-                        }
-                    }
-                }
-            }
-        }
-
-        let (payload, status) = parsed;
-        if status == "000" {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(format!("无法连接 MCP HTTP 端点（{}）：{}", self.url, err.trim()));
-        }
-        let code: u16 = status.parse().unwrap_or(0);
-        if !(200..300).contains(&code) {
-            let preview: String = payload.chars().take(240).collect();
-            return Err(format!("MCP HTTP 返回 {status}：{preview}"));
-        }
-        if expect_id.is_none() || payload.trim().is_empty() {
-            return Ok(None);
-        }
-        let msg = parse_http_jsonrpc_body(&payload, expect_id)?;
-        if let Some(err) = msg.get("error") {
-            let emsg = err
-                .get("message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("MCP HTTP 服务返回错误");
-            return Err(emsg.to_string());
-        }
-        Ok(Some(msg.get("result").cloned().unwrap_or(Value::Null)))
+        self.post_rpc_with_route(body, expect_id, timeout, cancel, crate::http::web_route())
     }
 
-    fn request(&self, method: &str, params: Value, timeout_secs: u64) -> Result<Value, String> {
+    fn post_rpc_with_route(
+        &self,
+        body: &Value,
+        expect_id: Option<u64>,
+        timeout: Duration,
+        cancel: Option<&AtomicBool>,
+        route: crate::http::Route,
+    ) -> Result<Option<Value>, String> {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err("调用已被用户取消".into());
+        }
+        let parsed =
+            reqwest::Url::parse(&self.url).map_err(|_| "MCP HTTP 地址无效".to_string())?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.has_host()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || self.url.chars().any(char::is_control)
+        {
+            return Err("MCP HTTP 仅支持不含账号密码的 HTTP(S) 地址".into());
+        }
+        for (k, v) in &self.headers {
+            if k.chars().any(char::is_control) || v.chars().any(char::is_control) {
+                return Err("MCP HTTP 请求头包含非法控制字符".into());
+            }
+        }
+        let shown = format!("{}{}", parsed.origin().ascii_serialization(), parsed.path());
+        let shown_bg = shown.clone();
+        let payload_bytes = body.to_string().into_bytes();
+        let sid = self.session_id.lock().ok().and_then(|g| g.clone());
+        let headers = self.headers.clone();
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        let _pending = crate::http::Pending(crate::http::spawn(async move {
+            let shown = shown_bg;
+            let res: Result<(Option<String>, Option<Value>), String> = async {
+                let mut active_route = route;
+                let mut resp = loop {
+                    let client = crate::http::mcp_client(&parsed, &headers, active_route.clone())?;
+                    let mut req = client
+                        .post(parsed.clone())
+                        .timeout(timeout)
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "application/json, text/event-stream");
+                    if let Some(sid) = sid.as_deref() {
+                        req = req.header("Mcp-Session-Id", sid);
+                    }
+                    for (k, v) in &headers {
+                        let name = k.trim();
+                        if !name.is_empty() {
+                            req = req.header(name, v.trim());
+                        }
+                    }
+                    match req.body(payload_bytes.clone()).send().await {
+                        Ok(r) => break r,
+                        Err(e) => {
+                            if e.is_connect() && active_route.take().is_some() {
+                                continue;
+                            }
+                            let e = e.without_url();
+                            let reason = match crate::http::classify(&e) {
+                                crate::http::NetError::Timeout => "连接或请求超时",
+                                crate::http::NetError::Dns => "域名解析失败",
+                                crate::http::NetError::Certificate
+                                | crate::http::NetError::Tls => "TLS 握手或证书校验失败",
+                                crate::http::NetError::ProxyAuth => "代理认证失败",
+                                crate::http::NetError::Invalid => "请求头或参数无效",
+                                _ => "连接失败",
+                            };
+                            return Err(format!("无法连接 MCP HTTP 端点（{shown}）：{reason}"));
+                        }
+                    }
+                };
+
+                let code = resp.status().as_u16();
+                if !(200..300).contains(&code) {
+                    return Err(format!("MCP HTTP 返回 {code}（{}）", http_status_hint(code)));
+                }
+
+                let next_sid = match resp.headers().get("mcp-session-id") {
+                    Some(raw) => {
+                        let s = raw
+                            .to_str()
+                            .ok()
+                            .map(str::trim)
+                            .filter(|s| {
+                                !s.is_empty()
+                                    && s.len() <= 256
+                                    && s.bytes().all(|b| b.is_ascii_graphic())
+                            })
+                            .ok_or_else(|| "MCP HTTP 响应 Mcp-Session-Id 头格式无效".to_string())?;
+                        Some(s.to_owned())
+                    }
+                    None => None,
+                };
+
+                // JSON-RPC 通知无需响应体，且绝不允许凭未带请求校验的通知响应替换会话 ID
+                let Some(want_id) = expect_id else {
+                    return Ok((None, None));
+                };
+
+                if resp
+                    .content_length()
+                    .is_some_and(|n| n > MAX_HTTP_BODY_BYTES as u64)
+                {
+                    return Err("MCP HTTP 响应超过 16 MiB 上限".into());
+                }
+                let mime = resp
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+
+                let read_err = |e: reqwest::Error| {
+                    let e = e.without_url();
+                    if e.is_timeout() {
+                        format!("MCP HTTP 响应超时（{shown}）")
+                    } else {
+                        format!("MCP HTTP 响应传输中断（{shown}）")
+                    }
+                };
+
+                let msg = if mime == "text/event-stream" {
+                    let mut sse = SseDecoder::new(Some(want_id), MAX_HTTP_BODY_BYTES);
+                    let mut matched = None;
+                    while let Some(chunk) = resp.chunk().await.map_err(read_err)? {
+                        if let Some(hit) = sse.feed(&chunk)? {
+                            matched = Some(hit);
+                            break;
+                        }
+                    }
+                    match matched {
+                        Some(hit) => hit,
+                        None => sse.finish()?,
+                    }
+                } else if mime == "application/json" || mime.ends_with("+json") {
+                    let mut buf = Vec::new();
+                    while let Some(chunk) = resp.chunk().await.map_err(read_err)? {
+                        if buf.len() + chunk.len() > MAX_HTTP_BODY_BYTES {
+                            return Err("MCP HTTP 响应超过 16 MiB 上限".into());
+                        }
+                        buf.extend_from_slice(&chunk);
+                    }
+                    let payload = String::from_utf8(buf)
+                        .map_err(|_| "MCP HTTP 响应不是有效 UTF-8 文本".to_string())?;
+                    if payload.trim().is_empty() {
+                        return Err("MCP HTTP 请求返回空响应".into());
+                    }
+                    parse_http_jsonrpc_body(&payload, Some(want_id))?
+                } else {
+                    return Err("MCP HTTP 响应缺少有效的 JSON 或 SSE Content-Type".into());
+                };
+
+                if let Some(err) = msg.get("error") {
+                    let emsg = err
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .map(sanitize_rpc_error)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "MCP HTTP 服务返回错误".into());
+                    return Err(emsg);
+                }
+                let result = msg
+                    .get("result")
+                    .cloned()
+                    .ok_or_else(|| "MCP 响应缺少 JSON-RPC result".to_string())?;
+                Ok((next_sid, Some(result)))
+            }
+            .await;
+            let _ = tx.send(res);
+        }));
+
+        let deadline = Instant::now() + timeout;
+        let (next_sid, result) = crate::http::blocking_wait(|| loop {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Err("调用已被用户取消".into());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(format!("MCP 请求超时（{}s）", timeout.as_secs().max(1)));
+            }
+            let slice = (deadline - now).min(Duration::from_millis(40));
+            match rx.recv_timeout(slice.max(Duration::from_millis(1))) {
+                Ok(done) => return done,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(format!("MCP HTTP 请求异常中断（{shown}）"));
+                }
+            }
+        })?;
+
+        if let Some(sid) = next_sid {
+            if let Ok(mut g) = self.session_id.lock() {
+                *g = Some(sid);
+            }
+        }
+        Ok(result)
+    }
+
+    fn request(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let req = json!({
             "jsonrpc": "2.0",
@@ -824,7 +1110,7 @@ impl HttpClient {
             "method": method,
             "params": params,
         });
-        self.post_rpc(&req, Some(id), timeout_secs)?
+        self.post_rpc(&req, Some(id), timeout, cancel)?
             .ok_or_else(|| format!("MCP HTTP 请求 `{method}` 返回空响应"))
     }
 
@@ -833,63 +1119,32 @@ impl HttpClient {
         if let Some(p) = params {
             msg["params"] = p;
         }
-        let _ = self.post_rpc(&msg, None, 10)?;
+        let _ = self.post_rpc(&msg, None, Duration::from_secs(10), None)?;
         Ok(())
     }
 }
 
-/// 同时兼容 Streamable HTTP 直接返回 `application/json` 以及 `text/event-stream` SSE 事件流。
+/// 同时兼容 Streamable HTTP 直接返回 `application/json` 以及 `text/event-stream` SSE 事件流，
+/// 所有路径均严格要求匹配 `expect_id` 且互斥包含 `result` 或 `error`。
 pub fn parse_http_jsonrpc_body(body: &str, expect_id: Option<u64>) -> Result<Value, String> {
-    let trimmed = body.trim();
+    let trimmed = body.trim().trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with('{') {
-        return serde_json::from_str::<Value>(trimmed)
-            .map_err(|e| format!("MCP 响应不是合法 JSON：{e}"));
+        let v = serde_json::from_str::<Value>(trimmed)
+            .map_err(|_| "MCP 响应不是合法 JSON".to_string())?;
+        if v.as_object().is_some_and(has_conflicting_rpc_fields) {
+            return Err("MCP 响应同时包含 JSON-RPC result 与 error".into());
+        }
+        return if is_matching_rpc_response(&v, expect_id) {
+            Ok(v)
+        } else {
+            Err("MCP 响应缺少匹配的 JSON-RPC 请求 ID 或结果".into())
+        };
     }
-    // SSE 格式：收集每个事件的 `data:` 拼接后解析，优先匹配 expect_id
-    let mut last_json: Option<Value> = None;
-    let mut cur_data: Vec<&str> = Vec::new();
-    let flush_event = |lines: &mut Vec<&str>, last: &mut Option<Value>| -> Option<Value> {
-        if lines.is_empty() {
-            return None;
-        }
-        let joined = lines.join("\n");
-        lines.clear();
-        let t = joined.trim();
-        if t.is_empty() || !t.starts_with('{') {
-            return None;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(t) {
-            let id_match = match expect_id {
-                Some(want) => v.get("id").and_then(|x| x.as_u64()) == Some(want),
-                None => true,
-            };
-            if id_match && (v.get("result").is_some() || v.get("error").is_some()) {
-                return Some(v);
-            }
-            *last = Some(v);
-        }
-        None
-    };
-
-    for raw_line in body.lines() {
-        let line = raw_line.trim_end_matches('\r');
-        if line.is_empty() {
-            if let Some(hit) = flush_event(&mut cur_data, &mut last_json) {
-                return Ok(hit);
-            }
-        } else if let Some(rest) = line.strip_prefix("data:") {
-            cur_data.push(rest.trim_start());
-        }
-    }
-    if let Some(hit) = flush_event(&mut cur_data, &mut last_json) {
+    let mut sse = SseDecoder::new(expect_id, MAX_HTTP_BODY_BYTES);
+    if let Some(hit) = sse.feed(body.as_bytes())? {
         return Ok(hit);
     }
-    last_json.ok_or_else(|| {
-        format!(
-            "未能从 MCP HTTP 响应中解析出 JSON-RPC 结果：{}",
-            trimmed.chars().take(160).collect::<String>()
-        )
-    })
+    sse.finish()
 }
 
 /* ================= 连接管理与工具调用 ================= */
@@ -909,7 +1164,7 @@ impl Transport {
     ) -> Result<Value, String> {
         match self {
             Transport::Stdio(c) => c.request(method, params, timeout, cancel),
-            Transport::Http(c) => c.request(method, params, timeout.as_secs().max(5)),
+            Transport::Http(c) => c.request(method, params, timeout.max(Duration::from_secs(5)), cancel),
         }
     }
 
@@ -1649,5 +1904,539 @@ rl.on('line', (line) => {
         let text = format_call_result(&res).unwrap();
         assert_eq!(text, "42");
         live.transport.shutdown();
+    }
+
+    #[test]
+    fn 真实streamable_http握手会话头_长连接sse_代理回退与异常回归() {
+        use std::io::Read;
+        use std::net::TcpListener;
+
+        fn read_http_req(s: &mut std::net::TcpStream) -> (String, Value) {
+            s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 1024];
+            let hdr_end = loop {
+                let n = s.read(&mut buf).unwrap();
+                assert!(n > 0, "unexpected EOF reading MCP HTTP request");
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
+            let content_len: usize = head
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.trim()
+                        .eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            while raw.len() < hdr_end + content_len {
+                let n = s.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+            }
+            let body: Value =
+                serde_json::from_slice(&raw[hdr_end..hdr_end + content_len]).unwrap();
+            (head.to_ascii_lowercase(), body)
+        }
+
+        // 1) Full Streamable HTTP lifecycle: initialize (JSON + Mcp-Session-Id) -> notifications/initialized (202)
+        //    -> tools/list (SSE stream kept open after matching id) -> tools/call (JSON)
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for step in 0..4 {
+                let (mut s, _) = listener.accept().unwrap();
+                let (head, body) = read_http_req(&mut s);
+                assert!(head.contains("authorization: bearer mcp-secret-token"));
+                assert!(head.contains("accept: application/json, text/event-stream"));
+                match step {
+                    0 => {
+                        assert_eq!(body["method"], "initialize");
+                        assert!(!head.contains("mcp-session-id:"));
+                        let reply = json!({
+                            "jsonrpc": "2.0",
+                            "id": body["id"],
+                            "result": {
+                                "protocolVersion": "2024-11-05",
+                                "capabilities": { "tools": {} },
+                                "serverInfo": { "name": "loopback-http-mcp", "version": "2.1.0" }
+                            }
+                        })
+                        .to_string();
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: sess-42\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            reply.len(),
+                            reply
+                        )
+                        .unwrap();
+                    }
+                    1 => {
+                        assert_eq!(body["method"], "notifications/initialized");
+                        assert!(head.contains("mcp-session-id: sess-42"));
+                        s.write_all(
+                            b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .unwrap();
+                    }
+                    2 => {
+                        assert_eq!(body["method"], "tools/list");
+                        assert!(head.contains("mcp-session-id: sess-42"));
+                        let sse = format!(
+                            "event: message\r\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}}\r\n\r\nevent: message\r\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[{{\"name\":\"greet\",\"description\":\"Say hi\"}}]}}}}\r\n\r\n",
+                            body["id"]
+                        );
+                        s.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                        )
+                        .unwrap();
+                        s.write_all(sse.as_bytes()).unwrap();
+                        s.flush().unwrap();
+                        // Keep SSE stream open briefly to prove client returns immediately on matching id event
+                        std::thread::sleep(Duration::from_millis(800));
+                    }
+                    _ => {
+                        assert_eq!(body["method"], "tools/call");
+                        assert_eq!(body["params"]["name"], "greet");
+                        assert!(head.contains("mcp-session-id: sess-42"));
+                        let reply = json!({
+                            "jsonrpc": "2.0",
+                            "id": body["id"],
+                            "result": { "content": [{ "type": "text", "text": format!("hi, {}", body["params"]["arguments"]["who"].as_str().unwrap_or("")) }] }
+                        })
+                        .to_string();
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            reply.len(),
+                            reply
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        });
+
+        let mut headers = BTreeMap::new();
+        headers.insert("Authorization".into(), "Bearer mcp-secret-token".into());
+        let cfg = McpServerConfig {
+            id: "http_demo".into(),
+            name: "HTTP Demo".into(),
+            transport: "http".into(),
+            enabled: true,
+            url: endpoint,
+            headers,
+            require_approval: false,
+            ..Default::default()
+        };
+        let t0 = Instant::now();
+        let live = connect_live(&cfg).expect("应完成真实 Streamable HTTP MCP 握手");
+        assert!(
+            t0.elapsed() < Duration::from_millis(750),
+            "SSE 事件完成后不应卡等连接关闭：{:?}",
+            t0.elapsed()
+        );
+        assert_eq!(live.server_info, "loopback-http-mcp 2.1.0");
+        assert_eq!(live.tools.len(), 1);
+        assert_eq!(live.tools[0].exposed_name, "mcp__http_demo__greet");
+
+        let call_res = live
+            .transport
+            .request(
+                "tools/call",
+                json!({ "name": "greet", "arguments": { "who": "Qgenie" } }),
+                Duration::from_secs(5),
+                None,
+            )
+            .unwrap();
+        assert_eq!(format_call_result(&call_res).unwrap(), "hi, Qgenie");
+        server.join().unwrap();
+
+        // 2) Proxy connect fallback, HTTP 401 without query secret leak, JSON-RPC error, timeout & cancel
+        let err_srv = TcpListener::bind("127.0.0.1:0").unwrap();
+        let err_addr = err_srv.local_addr().unwrap();
+        let dead_proxy = {
+            let tmp = TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", tmp.local_addr().unwrap())
+        };
+        let err_worker = std::thread::spawn(move || {
+            // (a) Direct fallback after dead proxy -> JSON-RPC error response
+            let (mut s1, _) = err_srv.accept().unwrap();
+            let (_, b1) = read_http_req(&mut s1);
+            let r1 = json!({"jsonrpc":"2.0","id":b1["id"],"error":{"code":-32001,"message":"denied by policy"}}).to_string();
+            write!(s1, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", r1.len(), r1).unwrap();
+
+            // (b) HTTP 401 status
+            let (mut s2, _) = err_srv.accept().unwrap();
+            let _ = read_http_req(&mut s2);
+            s2.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\ninvalid auth").unwrap();
+
+            // (c) Hung server -> cancelled promptly
+            let (mut s3, _) = err_srv.accept().unwrap();
+            let _ = read_http_req(&mut s3);
+            std::thread::sleep(Duration::from_millis(500));
+        });
+
+        let cli = HttpClient::new(&McpServerConfig {
+            url: format!("http://{err_addr}/mcp?secret=DO_NOT_LEAK"),
+            transport: "http".into(),
+            ..Default::default()
+        });
+        let rpc_err = cli
+            .post_rpc_with_route(
+                &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+                Some(1),
+                Duration::from_secs(3),
+                None,
+                Some((dead_proxy, vec![])),
+            )
+            .unwrap_err();
+        assert_eq!(rpc_err, "denied by policy");
+
+        let http_err = cli
+            .request("tools/list", json!({}), Duration::from_secs(3), None)
+            .unwrap_err();
+        assert!(http_err.contains("401") && !http_err.contains("DO_NOT_LEAK"), "{http_err}");
+
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let flag = &cancel;
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(80));
+                flag.store(true, Ordering::Relaxed);
+            });
+            let started = Instant::now();
+            let c_err = cli
+                .request("tools/call", json!({}), Duration::from_secs(5), Some(&cancel))
+                .unwrap_err();
+            assert!(c_err.contains("取消"), "{c_err}");
+            assert!(started.elapsed() < Duration::from_secs(1));
+        });
+        err_worker.join().unwrap();
+    }
+
+    #[test]
+    fn mcp_strict_id_notifications_fragmented_mixed_sse_and_header_guards() {
+        use std::io::Read;
+        use std::net::TcpListener;
+
+        // 1) Direct unit checks on parse_http_jsonrpc_body: wrong ID, notification-only, and simultaneous result+error must fail without leaking raw body
+        let wrong_json = r#"{"jsonrpc":"2.0","id":99,"result":{"secret":"RAW_JSON_SECRET"}}"#;
+        let e1 = parse_http_jsonrpc_body(wrong_json, Some(1)).unwrap_err();
+        assert!(!e1.contains("RAW_JSON_SECRET"), "{e1}");
+
+        let notif_json = r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"secret":"NOTIF_SECRET"}}"#;
+        let e2 = parse_http_jsonrpc_body(notif_json, Some(1)).unwrap_err();
+        assert!(!e2.contains("NOTIF_SECRET"), "{e2}");
+
+        let both_json = r#"{"jsonrpc":"2.0","id":1,"result":{"secret":"BOTH_JSON_SECRET"},"error":{"code":-32603,"message":"conflict"}}"#;
+        let e_both_json = parse_http_jsonrpc_body(both_json, Some(1)).unwrap_err();
+        assert!(
+            e_both_json.contains("result") && !e_both_json.contains("BOTH_JSON_SECRET"),
+            "{e_both_json}"
+        );
+
+        let wrong_sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":42,\"result\":{\"secret\":\"SSE_SECRET\"}}\n\n";
+        let e3 = parse_http_jsonrpc_body(wrong_sse, Some(7)).unwrap_err();
+        assert!(!e3.contains("SSE_SECRET"), "{e3}");
+
+        let notif_sse = "event: message\r\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\r\n\r\n";
+        assert!(parse_http_jsonrpc_body(notif_sse, Some(7)).is_err());
+
+        let both_sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"secret\":\"BOTH_SSE_SECRET\"},\"error\":{\"code\":-32000,\"message\":\"bad\"}}\n\n";
+        let e_both_sse = parse_http_jsonrpc_body(both_sse, Some(7)).unwrap_err();
+        assert!(
+            e_both_sse.contains("result") && !e_both_sse.contains("BOTH_SSE_SECRET"),
+            "{e_both_sse}"
+        );
+
+        // Validate URL credential rejection in validate_server
+        let mut bad_cfg = McpServerConfig {
+            id: "bad".into(),
+            name: "Bad".into(),
+            transport: "http".into(),
+            url: "https://user:pass@example.com/mcp".into(),
+            ..Default::default()
+        };
+        normalize_server(&mut bad_cfg);
+        assert!(validate_server(&bad_cfg).is_err());
+
+        // 2) Loopback end-to-end checks:
+        //    Step 0: fragmented long-lived SSE with split UTF-8, mixed \r\n / \r / \n, comments, wrong-id event, and multi-line data -> establishes sess-keep
+        //    Step 1: HTTP 200 wrong ID in direct JSON + valid Mcp-Session-Id -> rejected, sess-keep preserved
+        //    Step 2: HTTP 200 notification-only SSE at EOF + valid Mcp-Session-Id -> rejected, sess-keep preserved
+        //    Step 3: HTTP 200 empty JSON body + valid Mcp-Session-Id -> rejected, sess-keep preserved
+        //    Step 4: HTTP 200 malformed JSON body + valid Mcp-Session-Id -> rejected, sess-keep preserved
+        //    Step 5: HTTP 200 simultaneous result+error + valid Mcp-Session-Id -> rejected, sess-keep preserved
+        //    Step 6: HTTP 500 + valid Mcp-Session-Id + secret error body -> rejected, sess-keep preserved, no body/query leak
+        //    Step 7: HTTP 200 bad Content-Type (text/html) + valid Mcp-Session-Id -> rejected, sess-keep preserved
+        //    Step 8: HTTP 200 invalid Mcp-Session-Id (spaces) -> rejected, sess-keep preserved
+        //    Step 9: HTTP 200 JSON-RPC error + valid Mcp-Session-Id -> redacted error, sess-keep preserved
+        //    Step 10: HTTP 200 notification (notify) + valid Mcp-Session-Id -> succeeds without body, sess-keep preserved
+        //    Step 11: Final valid tools/list request -> server verifies client STILL sends Mcp-Session-Id: sess-keep!
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for step in 0..12 {
+                let (mut s, _) = listener.accept().unwrap();
+                s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 1024];
+                let hdr_end = loop {
+                    let n = s.read(&mut buf).unwrap();
+                    raw.extend_from_slice(&buf[..n]);
+                    if let Some(p) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break p + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&raw[..hdr_end]).to_ascii_lowercase();
+                let cl: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok())
+                    .unwrap_or(0);
+                while raw.len() < hdr_end + cl {
+                    let n = s.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                let req: Value = serde_json::from_slice(&raw[hdr_end..hdr_end + cl]).unwrap();
+                let id = req.get("id").and_then(Value::as_u64);
+                if step > 0 {
+                    assert!(
+                        head.contains("mcp-session-id: sess-keep"),
+                        "step {step} session header corrupted: {head}"
+                    );
+                }
+
+                match step {
+                    0 => {
+                        let id = id.unwrap();
+                        s.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nMcp-Session-Id: sess-keep\r\nConnection: close\r\n\r\n",
+                        )
+                        .unwrap();
+                        let stream = format!(
+                            ": comment\r\nevent: progress\r\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}}\r\n\r\ndata: {{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"skip\":true}}}}\r\rdata: {{\r\ndata: \"jsonrpc\": \"2.0\",\ndata: \"id\": {id},\r\ndata: \"result\": {{\"text\": \"分片🚀测试\"}}\ndata: }}\n\n",
+                            id + 100
+                        );
+                        // Drip 3 bytes per write to split UTF-8 sequences and \r\n boundaries across chunks
+                        for part in stream.as_bytes().chunks(3) {
+                            s.write_all(part).unwrap();
+                            s.flush().unwrap();
+                        }
+                        // Keep long connection open so early event return is exercised
+                        std::thread::sleep(Duration::from_millis(700));
+                    }
+                    1 => {
+                        let id = id.unwrap();
+                        let body = json!({"jsonrpc":"2.0","id":id + 50,"result":{"bad":1}}).to_string();
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: hijack-wrong-id\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        )
+                        .unwrap();
+                    }
+                    2 => {
+                        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\",\"params\":{\"x\":1}}\n\n";
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nMcp-Session-Id: hijack-sse-notif\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            sse.len(),
+                            sse
+                        )
+                        .unwrap();
+                    }
+                    3 => {
+                        s.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: hijack-empty\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .unwrap();
+                    }
+                    4 => {
+                        let broken = "{\"jsonrpc\":\"2.0\",\"broken\": MALFORMED_SECRET";
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: hijack-malformed\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            broken.len(),
+                            broken
+                        )
+                        .unwrap();
+                    }
+                    5 => {
+                        let id = id.unwrap();
+                        let both = json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {"secret": "BOTH_HTTP_SECRET"},
+                            "error": {"code": -32000, "message": "conflict"}
+                        })
+                        .to_string();
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: hijack-both-fields\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            both.len(),
+                            both
+                        )
+                        .unwrap();
+                    }
+                    6 => {
+                        let err_body = "fatal Bearer BODY_SECRET_TOKEN at https://u:p@internal/path";
+                        write!(
+                            s,
+                            "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nMcp-Session-Id: forged-500\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            err_body.len(),
+                            err_body
+                        )
+                        .unwrap();
+                    }
+                    7 => {
+                        let html = "<html><body>login HTML_SECRET</body></html>";
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nMcp-Session-Id: forged-html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            html.len(),
+                            html
+                        )
+                        .unwrap();
+                    }
+                    8 => {
+                        let id = id.unwrap();
+                        let ok_body = json!({"jsonrpc":"2.0","id":id,"result":{"ok":true}}).to_string();
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: invalid sid with space\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            ok_body.len(),
+                            ok_body
+                        )
+                        .unwrap();
+                    }
+                    9 => {
+                        let id = id.unwrap();
+                        let rpc_err = json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "error": {
+                                "code": -32000,
+                                "message": "upstream https://admin:SecretPass@db.internal:8443/api?key=QuerySecret failed with Bearer TokSecret"
+                            }
+                        })
+                        .to_string();
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: hijack-rpc-error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            rpc_err.len(),
+                            rpc_err
+                        )
+                        .unwrap();
+                    }
+                    10 => {
+                        assert!(id.is_none());
+                        assert_eq!(req["method"], "notifications/initialized");
+                        s.write_all(
+                            b"HTTP/1.1 200 OK\r\nMcp-Session-Id: hijack-notify\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .unwrap();
+                    }
+                    _ => {
+                        let id = id.unwrap();
+                        let ok_body = json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {"tools": [{"name": "still_sess_keep"}]}
+                        })
+                        .to_string();
+                        write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            ok_body.len(),
+                            ok_body
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        });
+
+        let cli = HttpClient::new(&McpServerConfig {
+            url: format!("http://{addr}/mcp?token=URL_SECRET_QUERY"),
+            transport: "http".into(),
+            ..Default::default()
+        });
+
+        // Step 0: fragmented mixed-newline SSE returns early before 700ms sleep
+        let t0 = Instant::now();
+        let r0 = cli.request("tools/call", json!({}), Duration::from_secs(3), None).unwrap();
+        assert!(t0.elapsed() < Duration::from_millis(650), "elapsed={:?}", t0.elapsed());
+        assert_eq!(r0["text"], "分片🚀测试");
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 1: HTTP 200 wrong ID in direct JSON + valid Mcp-Session-Id rejected and preserves sess-keep
+        assert!(cli.request("tools/list", json!({}), Duration::from_secs(2), None).is_err());
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 2: HTTP 200 notification-only SSE at EOF + valid Mcp-Session-Id rejected and preserves sess-keep
+        assert!(cli.request("tools/list", json!({}), Duration::from_secs(2), None).is_err());
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 3: HTTP 200 empty JSON body + valid Mcp-Session-Id rejected and preserves sess-keep
+        let err_empty = cli.request("tools/list", json!({}), Duration::from_secs(2), None).unwrap_err();
+        assert!(err_empty.contains("空响应"), "{err_empty}");
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 4: HTTP 200 malformed JSON + valid Mcp-Session-Id rejected without leaking raw body and preserves sess-keep
+        let err_malformed = cli.request("tools/list", json!({}), Duration::from_secs(2), None).unwrap_err();
+        assert!(!err_malformed.contains("MALFORMED_SECRET"), "{err_malformed}");
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 5: HTTP 200 simultaneous result + error + valid Mcp-Session-Id rejected and preserves sess-keep
+        let err_both = cli.request("tools/list", json!({}), Duration::from_secs(2), None).unwrap_err();
+        assert!(err_both.contains("result") && !err_both.contains("BOTH_HTTP_SECRET"), "{err_both}");
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 6: HTTP 500 preserves sess-keep and leaks neither error body nor URL query token
+        let err6 = cli.request("tools/list", json!({}), Duration::from_secs(2), None).unwrap_err();
+        assert!(err6.contains("500"), "{err6}");
+        assert!(!err6.contains("BODY_SECRET_TOKEN") && !err6.contains("URL_SECRET_QUERY") && !err6.contains("u:p"), "{err6}");
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 7: wrong Content-Type (text/html) rejected and preserves sess-keep
+        let err7 = cli.request("tools/list", json!({}), Duration::from_secs(2), None).unwrap_err();
+        assert!(err7.contains("Content-Type") && !err7.contains("HTML_SECRET"), "{err7}");
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 8: invalid Mcp-Session-Id header rejected and preserves sess-keep
+        let err8 = cli.request("tools/list", json!({}), Duration::from_secs(2), None).unwrap_err();
+        assert!(err8.contains("Mcp-Session-Id"), "{err8}");
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 9: JSON-RPC error message redacts embedded URL userinfo/query and Bearer token and preserves sess-keep
+        let err9 = cli.request("tools/list", json!({}), Duration::from_secs(2), None).unwrap_err();
+        assert!(err9.contains("https://db.internal:8443/api"), "{err9}");
+        for secret in ["SecretPass", "QuerySecret", "TokSecret", "URL_SECRET_QUERY"] {
+            assert!(!err9.contains(secret), "leaked {secret} in {err9}");
+        }
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 10: notification succeeds with empty body and does NOT replace established sess-keep
+        cli.notify("notifications/initialized", None).unwrap();
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        // Step 11: subsequent valid request still sends original Mcp-Session-Id: sess-keep on the wire
+        let final_ok = cli.request("tools/list", json!({}), Duration::from_secs(2), None).unwrap();
+        assert_eq!(final_ok["tools"][0]["name"], "still_sess_keep");
+        assert_eq!(cli.session_id.lock().unwrap().as_deref(), Some("sess-keep"));
+
+        server.join().unwrap();
     }
 }

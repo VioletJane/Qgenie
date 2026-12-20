@@ -29,7 +29,7 @@ ssh -N -L 8765:127.0.0.1:8765 user@server
 
 - 目录按 --home、QGENIE_HOME、XDG_DATA_HOME/qgenie、HOME/.local/share/qgenie 顺序选择。请使用独立的绝对路径，切勿与运行中的桌面程序共用目录。
 - 只提供 WebUI。监听范围及令牌由服务启动配置控制。桌面文件选择器、外部控制通道和入站 MCP 服务不开放。保留主 Agent 的工具及审批机制。
-- 使用设备前需自行准备 Linux 版 ADB，默认路径为服务数据目录下的 runtime/android/platform-tools/adb。该路径缺少 adb 时，Linux 服务端会查找 PATH 中的 adb。网络工具需 curl、系统 CA 证书，插件运行时需 Node.js。独立安装的插件放在服务数据目录的 plugins 下。
+- 使用设备前需自行准备 Linux 版 ADB，默认路径为服务数据目录下的 runtime/android/platform-tools/adb。该路径缺少 adb 时，Linux 服务端会查找 PATH 中的 adb。网络工具使用内置 HTTP 与系统 CA 证书，插件运行时需 Node.js。独立安装的插件放在服务数据目录的 plugins 下。
 - 本包附带 ReDroid 管理脚本，不内置 Android 镜像、Docker、ADB、Helper APK、Node 或 Linux APK 工具链。已在 Ubuntu x86-64 上验证 WebUI、ADB、截图、scrcpy 视频流和 Node 插件调用。Linux APK 构建另行适配。
 - Ctrl+C 或 SIGTERM 会结束服务并清理流、插件和子进程，不主动关闭已运行的模拟器。--stop-on-eof 用于自动化测试。
 
@@ -45,7 +45,7 @@ node tools/server-smoke.mjs src-tauri/target/release/qgenie-server
 
 仅在允许特权容器的专用主机上操作。脚本按 [ReDroid 官方部署方式](https://github.com/remote-android/redroid-doc) 使用特权容器，Android 应用可能影响宿主安全，请勿在其中安装不可信的软件。WebUI 服务使用独立普通用户，不加入 docker 组，不需要免密 sudo。容器由管理员通过服务器终端管理。
 
-宿主需安装本地 Docker Engine、ADB、curl、Node 及支持 binder_linux 的内核。脚本默认使用腾讯云镜像站的固定 Android 12 x86-64 镜像摘要。仅对受支持的主机使用。已预装相同摘要时无需重新下载。
+宿主需安装本地 Docker Engine、ADB、Node 及支持 binder_linux 的内核。脚本默认使用腾讯云镜像站的固定 Android 12 x86-64 镜像摘要。仅对受支持的主机使用。已预装相同摘要时无需重新下载。
 
 ```sh
 sudo install -m 0755 qgenie-redroid /usr/local/sbin/qgenie-redroid

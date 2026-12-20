@@ -1449,10 +1449,12 @@ async fn agent_test_model(
 ) -> Result<agent::TestModelResult, String> {
     let key = resolve_model_api_key(api_key, model_id.as_deref(), provider_id.as_deref());
     let proto = protocol.unwrap_or_default();
-    // 模型测试与正常请求共用连接池。
-    std::thread::spawn(move || agent::test_model(&base_url, &model, &key, &proto))
-        .join()
-        .map_err(|_| "测试线程异常".to_string())
+    // 模型测试与正常请求共用连接池；放阻塞池执行，避免占用异步运行时工作线程。
+    crate::bridge::async_runtime::spawn_blocking(move || {
+        agent::test_model(&base_url, &model, &key, &proto)
+    })
+    .await
+    .map_err(|_| "测试线程异常".to_string())
 }
 
 /// 从端点拉取可用模型列表（支持 OpenAI Chat/Responses、Anthropic、Gemini、Ollama）。
@@ -1466,8 +1468,8 @@ async fn agent_list_models(
 ) -> Result<Vec<llm::RemoteModelInfo>, String> {
     let key = resolve_model_api_key(api_key, model_id.as_deref(), provider_id.as_deref());
     let proto = protocol.unwrap_or_default();
-    std::thread::spawn(move || llm::list_models(&base_url, &key, &proto))
-        .join()
+    crate::bridge::async_runtime::spawn_blocking(move || llm::list_models(&base_url, &key, &proto))
+        .await
         .map_err(|_| "拉取模型线程异常".to_string())?
 }
 
@@ -1484,11 +1486,11 @@ async fn agent_probe_context(
     let key = resolve_model_api_key(api_key, model_id.as_deref(), provider_id.as_deref());
     let proto = protocol.unwrap_or_default();
     let m_for_fallback = model.clone();
-    let (detected, output) = std::thread::spawn(move || {
+    let (detected, output) = crate::bridge::async_runtime::spawn_blocking(move || {
         let ctx = llm::probe_context_with_protocol(&base_url, &model, &key, &proto);
         (ctx, token_budget::known_output(&base_url, &model, &proto))
     })
-    .join()
+    .await
     .map_err(|_| "探测线程异常".to_string())?;
     let fallback = runner::model_window(&m_for_fallback) as u64;
     Ok(serde_json::json!({
@@ -4300,8 +4302,8 @@ fn proxy_config_snapshot() -> serde_json::Value {
 /// 读取当前代理配置与实时探活状态（绝不回传明文密码）。
 #[cfg_attr(feature="desktop", tauri::command)]
 async fn proxy_config_get() -> serde_json::Value {
-    std::thread::spawn(proxy_config_snapshot)
-        .join()
+    crate::bridge::async_runtime::spawn_blocking(proxy_config_snapshot)
+        .await
         .unwrap_or_else(|_| serde_json::json!({ "mode": "auto" }))
 }
 
@@ -4332,7 +4334,7 @@ async fn proxy_config_set(
         .unwrap()
         .as_ref()
         .map(|s| s.adb.clone());
-    let snap = std::thread::spawn(move || {
+    let snap = crate::bridge::async_runtime::spawn_blocking(move || {
         if let Some(adb) = adb {
             for serial in online_serials(&adb) {
                 let _ = sync_device_proxy(&adb, &serial);
@@ -4340,12 +4342,12 @@ async fn proxy_config_set(
         }
         proxy_config_snapshot()
     })
-    .join()
+    .await
     .map_err(|_| "同步代理线程异常".to_string())?;
     Ok(snap)
 }
 
-/// 测试代理连通性（放后台线程执行 TCP 探活 + 经代理的 HTTPS 探针，不阻塞界面）。
+/// 测试代理连通性（放阻塞池执行 TCP 探活 + 经代理的 HTTPS 探针，不阻塞界面或异步工作线程）。
 #[cfg_attr(feature="desktop", tauri::command)]
 async fn proxy_test(
     mode: String,
@@ -4356,10 +4358,10 @@ async fn proxy_test(
     let parsed_mode = crate::host::ProxyMode::from_str_opt(&mode)?;
     let u = url.unwrap_or_default();
     let user = username.unwrap_or_default();
-    std::thread::spawn(move || {
+    crate::bridge::async_runtime::spawn_blocking(move || {
         crate::host::test_proxy(parsed_mode, &u, &user, password.as_deref())
     })
-    .join()
+    .await
     .map_err(|_| "代理测试线程异常".to_string())?
 }
 

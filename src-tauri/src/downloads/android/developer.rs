@@ -1,6 +1,6 @@
 //! Optional APK build kit. Only host-owned Gradle scripts are executed.
 use super::*;
-use std::process::Command;
+use std::process::{Command, Stdio};
 pub(crate) mod catalog;
 use catalog::KIT;
 const TOOLS: [&str;4] = ["jdk","gradle","platform","build-tools"];
