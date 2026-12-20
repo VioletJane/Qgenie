@@ -59,6 +59,7 @@ pub fn server() -> Result<(),String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|s|s=="--help" || s=="-h") { println!("{HELP}"); return Ok(()); }
     let opts = parse(args)?;
+    let slots = slots(&std::env::var("QGENIE_REDROID_SLOTS").unwrap_or_default())?;
     // Read environment before starting workers. Service credentials never go to child programs.
     let token = std::env::var("QGENIE_WEB_TOKEN").ok();
     std::env::remove_var("QGENIE_WEB_TOKEN");
@@ -111,6 +112,16 @@ pub fn server() -> Result<(),String> {
     let status = webui::apply_config(app.clone(),cfg,false)?;
     if !status.running { return Err(status.error); }
     crate::start_services(&app);
+    if !slots.is_empty() {
+        if let Some(sdk) = app.0.sdk.lock().unwrap().clone() {
+            for slot in slots {
+                let sdk = sdk.clone();
+                std::thread::spawn(move || attach(&sdk, slot));
+            }
+        } else {
+            eprintln!("ReDroid: 请安装 adb，再重启服务");
+        }
+    }
     eprintln!("Qgenie WebUI listening on {}",status.bind_addr);
     if opts.eof {
         std::thread::spawn(|| {
@@ -128,6 +139,51 @@ pub fn server() -> Result<(),String> {
     }
     crate::stop_services(&app);
     Ok(())
+}
+
+// Only explicitly provisioned local endpoints. No Docker socket or system privileges.
+fn slots(raw: &str) -> Result<Vec<u16>,String> {
+    let mut ids = Vec::new();
+    if raw.trim().is_empty() { return Ok(ids); }
+    for item in raw.split(',') {
+        let id = item.trim().parse::<u16>().ok().filter(|i| (1..=8).contains(i))
+            .ok_or("QGENIE_REDROID_SLOTS 只允许 1–8 的编号，以逗号分隔")?;
+        if !ids.contains(&id) { ids.push(id); }
+    }
+    Ok(ids)
+}
+
+fn attach(sdk: &crate::avd::SdkPaths, slot:u16) {
+    use crate::avd;
+    let addr = format!("127.0.0.1:{}", 15554+slot);
+    let name = format!("Redroid-{slot}");
+    // Never change another binding. Provisioning is idempotent across service restarts.
+    if avd::remote_name_by_addr(&addr).is_none() {
+        if let Err(e) = avd::bind_remote(Some(sdk),&name,&addr,None,None) {
+            eprintln!("ReDroid {slot}: {e}");
+            return;
+        }
+    }
+    for delay in [0,1,2,4,8,12,15] {
+        std::thread::sleep(std::time::Duration::from_secs(delay));
+        let Some(owner) = avd::remote_name_by_addr(&addr) else { return };
+        if STOP.load(Ordering::Relaxed) { return; }
+        if let Ok(probe) = avd::probe_remote_device(&sdk.adb,&addr) {
+            if avd::remote_name_by_addr(&addr).as_deref()==Some(&owner) {
+                avd::update_remote_probe(&owner,&probe);
+                eprintln!("ReDroid {slot}: connected");
+            }
+            return;
+        }
+    }
+    eprintln!("ReDroid {slot}: 暂未上线，请在 WebUI 中手动连接");
+}
+
+#[test]
+fn redroid_endpoints_are_bounded_and_opt_in() {
+    assert!(slots("").unwrap().is_empty());
+    assert_eq!(slots("1, 2,1").unwrap(),vec![1,2]);
+    for bad in ["0","9","1,","127.0.0.1:1234","a"] { assert!(slots(bad).is_err()); }
 }
 
 #[test]

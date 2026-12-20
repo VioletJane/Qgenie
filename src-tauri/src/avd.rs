@@ -162,6 +162,8 @@ pub fn find_sdk() -> Result<SdkPaths, String> {
 pub fn storage_paths()->SdkPaths{
     let root=crate::paths::sdk();
     let adb=root.join("platform-tools").join(crate::platform::executable("adb"));
+    #[cfg(all(target_os="linux",not(feature="desktop")))]
+    let adb = if adb.is_file() { adb } else { crate::platform::resolve_host_program("adb") };
     SdkPaths {
         image_root: crate::paths::images(),
         avd_home: crate::paths::instances().display().to_string(),
@@ -442,6 +444,13 @@ fn scan_images(base: &Path) -> Vec<String> {
 }
 
 fn total_mem_gb() -> f64 {
+    #[cfg(target_os="linux")]
+    if let Ok(info) = std::fs::read_to_string("/proc/meminfo") {
+        if let Some(kib) = info.lines().find_map(|l| l.strip_prefix("MemTotal:")?
+            .split_whitespace().next()?.parse::<u64>().ok()) {
+            return kib as f64 / 1048576.0;
+        }
+    }
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::System::SystemInformation::{

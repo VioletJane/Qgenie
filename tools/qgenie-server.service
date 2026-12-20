@@ -1,0 +1,20 @@
+[Unit]
+Description=Qgenie WebUI
+After=network.target docker.service
+
+[Service]
+User=qgenie
+Group=qgenie
+UMask=0077
+WorkingDirectory=/var/lib/qgenie
+Environment=HOME=/var/lib/qgenie
+Environment=QGENIE_HOME=/var/lib/qgenie
+EnvironmentFile=-/etc/qgenie/server.env
+ExecStart=/opt/qgenie/qgenie-server
+Restart=on-failure
+RestartSec=8
+KillMode=mixed
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

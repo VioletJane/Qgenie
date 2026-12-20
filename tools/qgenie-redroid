@@ -1,0 +1,45 @@
+#!/bin/sh
+# Install root-owned, outside the writable service directory. No caller-specified Docker options.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
+unset DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+cd /
+[ "$#" -eq 2 ] || exit 64
+case "$1" in pull|create|status|start|stop) ;; *) exit 64 ;; esac
+case "$2" in [1-8]) ;; *) exit 64 ;; esac
+name="qgenie-redroid-$2"
+port=$((15554+$2))
+image="mirror.ccs.tencentyun.com/redroid/redroid@sha256:e6f799d56b9a9a2bbc6224b5b7a6dc744c9b4d878ac856f27f0c4ec793ef55d3"
+exec 9>"/run/qgenie-redroid-$2.lock"
+flock -n 9 || { echo busy >&2; exit 75; }
+state=absent
+if id=$(docker container inspect --format '{{.Id}}' "$name" 2>/dev/null); then
+    owner=$(docker inspect --format '{{index .Config.Labels "io.qgenie.instance"}}' "$id")
+    [ "$owner" = "$name" ] || { echo "unmanaged container" >&2; exit 1; }
+    state=$(docker inspect --format '{{.State.Status}}' "$id")
+else
+    docker version --format '{{.Server.Version}}' >/dev/null
+fi
+case "$1" in
+    status) echo "$state" ;;
+    pull) docker pull "$image" ;;
+    start|create)
+        modprobe binder_linux
+        if [ "$state" = absent ]; then
+            docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >&2
+            id=$(docker create --name "$name" --label "io.qgenie.instance=$name" \
+              --privileged --memory=1536m --memory-swap=2048m --cpus=1.5 --pids-limit=1536 \
+              --log-opt max-size=8m --log-opt max-file=2 --restart unless-stopped \
+              -v "$name-data:/data" -p "127.0.0.1:$port:5555" "$image" \
+              androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest \
+              androidboot.redroid_width=720 androidboot.redroid_height=1280 \
+              androidboot.redroid_dpi=320 androidboot.redroid_fps=30)
+            state=created
+        fi
+        if [ "$1" = create ]; then echo "$state"; exit 0; fi
+        if [ "$state" != running ]; then docker start "$id" >/dev/null; fi
+        echo running ;;
+    stop)
+        if [ "$state" != absent ]; then docker stop --time 30 "$id" >/dev/null; fi
+        echo stopped ;;
+esac

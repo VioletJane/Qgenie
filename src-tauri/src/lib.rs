@@ -6715,6 +6715,9 @@ pub(crate) fn dispatch_web_rpc(
             let mut v = env_info(st);
             if let Some(obj) = v.as_object_mut() {
                 obj.insert("webMode".into(), serde_json::json!(true));
+                obj.insert("hostPlatform".into(), serde_json::json!(std::env::consts::OS));
+                obj.insert("hostArch".into(), serde_json::json!(std::env::consts::ARCH));
+                obj.insert("standalone".into(), serde_json::json!(!cfg!(feature="desktop")));
             }
             Ok(v)
         }

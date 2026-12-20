@@ -4271,13 +4271,14 @@ function renderInstRow(list, a) {
       ? (isFail ? '连接失败' : (isBoot ? '连接中' : (isStop ? '断开中' : (isRun ? '已连接' : '未连接'))))
       : (isFail ? '启动失败' : (isBoot ? '启动中' : (isStop ? '停止中' : (isRun ? '运行中' : '已停止')))));
   const resolution=a.width+'×'+a.height;
-  const metaTxt=isRem?esc(a.addr||'远程 ADB'):isPhy&&a.api&&a.api!=='?'?'Android '+esc(a.api)+' · '+resolution:resolution;
+  const redroid = isRem && /^redroid(?:\d|_|$)/i.test(a.abi || '');
+  const metaTxt=redroid?'Android '+esc(a.api||'?')+' · '+resolution:isRem?esc(a.addr||'远程 ADB'):isPhy&&a.api&&a.api!=='?'?'Android '+esc(a.api)+' · '+resolution:resolution;
 
   const tagHtml = isPhy
     ? (a.conn === 'wifi'
         ? '<span class="inst-tag wifi">无线</span>'
         : '<span class="inst-tag usb">USB</span>')
-    : (isRem ? '<span class="inst-tag">远程</span>' : '');
+    : (isRem ? '<span class="inst-tag">' + (redroid ? 'ReDroid' : '远程') + '</span>' : '');
 
   const div = document.createElement('div');
   div.className = 'inst' + (selected === a.name ? ' active' : '');
@@ -16689,13 +16690,14 @@ function refreshEnvRows() {
 function fillAbout() {
   const e = ENV_INFO || {};
   const put = (id, v) => { const el = $(id); if (el) el.textContent = v || '—'; };
-  put('aboutVer', e.version ? '版本 ' + e.version + ' · win64' : '版本 —');
+  const host = e.hostPlatform === 'linux' ? 'Linux ' + (e.hostArch || '') : 'win64';
+  put('aboutVer', e.version ? '版本 ' + e.version + ' · ' + host : '版本 —');
   const p = probeCache || {};
   put('aboutAccel', (p.accel_ver || '未检测到') + (p.accel === 'running' ? ' · 运行中' : ''));
   put('aboutGpu', p.gpu_name || (p.gpu_ok ? '可用' : '不可用'));
   // WebView2 版本直接从 UA 里取，别自己编
   const m = String(navigator.userAgent).match(/Edg\/([\d.]+)/);
-  put('aboutRuntime', 'Tauri 2 · WebView2 ' + (m ? m[1] : '未知'));
+  put('aboutRuntime', e.standalone ? 'Qgenie Server · WebUI' : 'Tauri 2 · WebView2 ' + (m ? m[1] : '未知'));
 }
 
 async function openPath(p) {
