@@ -60,6 +60,36 @@ function dispatchWebEvent(name, payload) {
   });
 }
 
+let webAttempts = 0, webChecking = false;
+function scheduleWebRetry() {
+  clearTimeout(webEventRetry);
+  const seconds = Math.min(30, 2 ** Math.min(webAttempts++,5));
+  const note = $('webOffline');
+  note.hidden = false;
+  note.textContent = '连接中断 · '+seconds+' 秒后重试　立即连接';
+  note.onclick = retryWeb;
+  webEventRetry = setTimeout(retryWeb, seconds*1000);
+}
+async function retryWeb() {
+  if (webChecking || webEventWs) return;
+  webChecking = true;
+  clearTimeout(webEventRetry);
+  try {
+    const response = await fetch('/api/auth/status',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+    if (!response.ok) throw Error();
+    const st = await response.json();
+    if (st.needAuth && !st.authenticated) {
+      $('webOffline').hidden = true;
+      showWebAuthGate('登录已过期，请重新连接');
+      return;
+    }
+    webWsToken = st.wsToken || '';
+    connectWebEventWs();
+  } catch { scheduleWebRetry(); }
+  finally { webChecking = false; }
+}
+if (IS_WEB_MODE) window.addEventListener('online',()=>{ if (webAttempts && !$('webOffline').hidden) retryWeb(); });
+
 function connectWebEventWs() {
   if (!IS_WEB_MODE) return;
   if (webEventRetry) { clearTimeout(webEventRetry); webEventRetry = null; }
@@ -71,7 +101,13 @@ function connectWebEventWs() {
     + (webWsToken ? ('?token=' + encodeURIComponent(webWsToken)) : '');
   const ws = new WebSocket(url);
   webEventWs = ws;
-  ws.onopen = () => { if (webEventWs === ws && statusReady) syncAgentStatuses(); };
+  ws.onopen = () => {
+    if (webEventWs !== ws) return;
+    $('webOffline').hidden = true;
+    if (webAttempts) checkEnv().then(()=>refresh()).catch(()=>{});
+    webAttempts = 0;
+    if (statusReady) syncAgentStatuses();
+  };
   ws.onmessage = (ev) => {
     try {
       const m = JSON.parse(String(ev.data || '{}'));
@@ -81,7 +117,7 @@ function connectWebEventWs() {
   ws.onclose = () => {
     if (webEventWs !== ws) return;
     webEventWs = null;
-    webEventRetry = setTimeout(connectWebEventWs, 2000);
+    scheduleWebRetry();
   };
   ws.onerror = () => { try { ws.close(); } catch (e) {} };
 }
@@ -91,6 +127,8 @@ function showWebAuthGate(errText) {
   const err = $('webAuthErr');
   const inp = $('inpWebAuthToken');
   if (!mask) return;
+  if (!mask.hidden && errText) return;
+  if ($('rdPanel')?.open) $('rdPanel').close();
   mask.hidden = false;
   if (err) {
     err.textContent = errText || '';
@@ -1006,7 +1044,8 @@ function drawFrame(cv, frame) {
 /// 默认硬解 + optimizeForLatency=true：
 /// 实测 Windows D3D11WebView2 下 prefer-hardware 输出 GPU NV12 纹理（软解输出 I420）；
 /// 保持 optimizeForLatency=true 以优先保障拖动跟手度（强制解码器按低延迟模式立刻吐帧）。
-let HWDEC = 'prefer-hardware';
+// Web clients may support H.264 only in software, including headless Chrome.
+let HWDEC = IS_WEB_MODE ? 'no-preference' : 'prefer-hardware';
 let DEC_OPT_LAT = true;
 let lastFrameFmt = null;
 let lastEncProfile = null;
@@ -1070,7 +1109,7 @@ function setupDecoder(codec) {
       if (decEl) {
         // Windows D3D11 硬件解码的 VideoFrame.format 在 Chromium 新版里为 "NV12"（DXGI 纹理布局），
         // FFmpeg CPU 软解输出 "I420"；按 A/B 实测口径显示。
-        const isHw = frame.format === null || (HWDEC === 'prefer-hardware' && frame.format === 'NV12');
+        const isHw = frame.format === null || (HWDEC !== 'prefer-software' && frame.format === 'NV12');
         decEl.textContent = isHw
           ? '硬解 (' + (frame.format || 'GPU') + ')'
           : '软解 (' + frame.format + ')';
@@ -1091,7 +1130,7 @@ function setupDecoder(codec) {
   });
   // hardwareAcceleration 默认是 no-preference，Chromium 经常因此选软件解码（帧落在 CPU 内存里）。
   // 强制 prefer-hardware 后 VideoFrame.format 应变成 null（GPU 纹理）。
-  // 诊断用开关：默认硬解。想对照时在控制台执行 setHwdec('prefer-software') 再重连即可。
+  // 诊断用开关：桌面端优先硬解。想对照时在控制台执行 setHwdec('prefer-software') 再重连即可。
   decoder.configure({ codec, optimizeForLatency: DEC_OPT_LAT, hardwareAcceleration: HWDEC });
   badge('scrcpy · ' + codec + ' · ' + RENDER, 'ok');
   dlog('decoder configured: ' + codec + ' hw=' + HWDEC + ' optLat=' + DEC_OPT_LAT + ' render=' + RENDER);
@@ -4271,7 +4310,7 @@ function renderInstRow(list, a) {
       ? (isFail ? '连接失败' : (isBoot ? '连接中' : (isStop ? '断开中' : (isRun ? '已连接' : '未连接'))))
       : (isFail ? '启动失败' : (isBoot ? '启动中' : (isStop ? '停止中' : (isRun ? '运行中' : '已停止')))));
   const resolution=a.width+'×'+a.height;
-  const redroid = isRem && /^redroid(?:\d|_|$)/i.test(a.abi || '');
+  const redroid = isRem && (managedSlot(a) || /^redroid(?:\d|_|$)/i.test(a.abi || ''));
   const metaTxt=redroid?'Android '+esc(a.api||'?')+' · '+resolution:isRem?esc(a.addr||'远程 ADB'):isPhy&&a.api&&a.api!=='?'?'Android '+esc(a.api)+' · '+resolution:resolution;
 
   const tagHtml = isPhy
@@ -6387,6 +6426,53 @@ function setFootStatus(text, holdMs) {
 
 let ctxInst = null;
 
+function managedSlot(inst) {
+  return IS_WEB_MODE && ENV_INFO?.redroidSlots?.find(n=>inst?.addr==='127.0.0.1:'+(15554+n));
+}
+
+function openRedroid(inst) {
+  const slot = managedSlot(inst);
+  if (!slot) return;
+  const name = inst.name, box = $('rdPanel'), link = $('rdLink'), state = $('rdState');
+  const current = () => managedSlot(findInst(name)) === slot;
+  $('rdTitle').textContent = name;
+  $('rdInfo').textContent = 'ReDroid '+slot+' · '+inst.addr;
+  $('rdClose').onclick = () => box.close();
+  box.querySelector('details').open = false;
+  box.showModal();
+  let seq = 0;
+  box.onclose = () => { seq++; };
+  async function update() {
+    const ticket = ++seq;
+    state.textContent = '正在检查连接…';
+    link.disabled = true;
+    link.textContent = '连接实例';
+    try {
+      const data = await invoke('redroid_status',{name});
+      if (!box.open || ticket !== seq) return;
+      if (!current() || data.slot !== slot) throw Error('实例绑定已变更');
+      const online = running[name] === data.address;
+      state.textContent = !data.listening ? 'ADB 端口未就绪' : online ? 'ADB 已连接' : '可以尝试连接';
+      link.textContent = online ? '断开连接' : '连接实例';
+      link.disabled = !!(booting[name] || stopping[name]);
+      link.onclick = () => {
+        if (!current() || Boolean(running[name]) !== online) return update();
+        box.close();
+        if (online) stop(name); else start(name);
+      };
+    } catch (e) { if(ticket===seq) state.textContent = String(e); }
+  }
+  $('rdRefresh').onclick = update;
+  box.querySelectorAll('[data-rd]').forEach(button=>{
+    button.onclick = async () => {
+      const cmd = 'sudo qgenie-redroid '+button.dataset.rd+' '+slot;
+      try { await navigator.clipboard.writeText(cmd); state.textContent = '已复制 · '+cmd; }
+      catch { state.textContent = cmd; }
+    };
+  });
+  update();
+}
+
 function openCtx(btn, name) {
   ctxInst = name;
   const m = $('ctxMenu');
@@ -6402,7 +6488,8 @@ function openCtx(btn, name) {
   setVis('[data-act="tcpip"]', isPhy && inst && inst.conn === 'usb');
   setVis('[data-act="copy-serial"]', isPhy);
   setVis('[data-act="wifi-disconnect"]', isPhy && inst && inst.conn === 'wifi');
-  setVis('[data-act="config"]', !isPhy);
+  setVis('[data-act="redroid"]', !!managedSlot(inst));
+  setVis('[data-act="config"]', !isPhy && !managedSlot(inst));
   setVis('[data-act="snapshots"]', !!inst && !isPhy && !isRem);
   const monBtn = m.querySelector('[data-act="monitor"]');
   if (monBtn) monBtn.style.display = (isRem || isPhy) ? 'none' : '';
@@ -6410,7 +6497,7 @@ function openCtx(btn, name) {
   if (sep) sep.hidden = isPhy;
   const rmBtn = m.querySelector('[data-act="remove"]');
   if (rmBtn) {
-    rmBtn.hidden = isPhy;
+    rmBtn.hidden = isPhy || !!managedSlot(inst);
     const svg = rmBtn.querySelector('svg');
     rmBtn.innerHTML = (svg ? svg.outerHTML : '') + (isRem ? '解绑实例' : '删除实例');
   }
@@ -6435,6 +6522,7 @@ $('ctxMenu').addEventListener('click', async (e) => {
   const inst = findInst(name);
   const serial = (inst && inst.serial) || running[name] || '';
   closeCtx();
+  if (act === 'redroid') return openRedroid(inst);
   if (act === 'screen-off') {
     await togglePhysicalScreenPower(serial, false);
     return;
@@ -17322,6 +17410,7 @@ if ($('webAuthForm')) {
         return;
       }
       webWsToken = j.wsToken || '';
+      $('inpWebAuthToken').value = '';
       $('webAuthMask').hidden = true;
       connectWebEventWs();
       if (webAuthResolve) {

@@ -59,7 +59,7 @@ pub fn server() -> Result<(),String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|s|s=="--help" || s=="-h") { println!("{HELP}"); return Ok(()); }
     let opts = parse(args)?;
-    let slots = slots(&std::env::var("QGENIE_REDROID_SLOTS").unwrap_or_default())?;
+    let slots = configured()?;
     // Read environment before starting workers. Service credentials never go to child programs.
     let token = std::env::var("QGENIE_WEB_TOKEN").ok();
     std::env::remove_var("QGENIE_WEB_TOKEN");
@@ -153,9 +153,27 @@ fn slots(raw: &str) -> Result<Vec<u16>,String> {
     Ok(ids)
 }
 
+pub(crate) fn configured() -> Result<Vec<u16>, String> {
+    slots(&std::env::var("QGENIE_REDROID_SLOTS").unwrap_or_default())
+}
+
+fn endpoint(slot: u16) -> String {
+    format!("127.0.0.1:{}", 15554 + slot)
+}
+
+// No Docker credentials. A listening ADB port does not imply Android is ready.
+pub(crate) fn status(name: &str) -> Result<serde_json::Value, String> {
+    let rem = crate::avd::find_remote(name).ok_or("绑定已变更，请刷新")?;
+    let id = configured()?.into_iter().find(|&i| endpoint(i) == rem.addr)
+        .ok_or("此设备不是服务配置的 ReDroid 实例")?;
+    let addr = std::net::SocketAddr::from(([127,0,0,1], 15554 + id));
+    let listening = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(600)).is_ok();
+    Ok(serde_json::json!({"slot":id,"listening":listening,"address":rem.addr}))
+}
+
 fn attach(sdk: &crate::avd::SdkPaths, slot:u16) {
     use crate::avd;
-    let addr = format!("127.0.0.1:{}", 15554+slot);
+    let addr = endpoint(slot);
     let name = format!("Redroid-{slot}");
     // Never change another binding. Provisioning is idempotent across service restarts.
     if avd::remote_name_by_addr(&addr).is_none() {
@@ -181,6 +199,8 @@ fn attach(sdk: &crate::avd::SdkPaths, slot:u16) {
 
 #[test]
 fn redroid_endpoints_are_bounded_and_opt_in() {
+    assert_eq!(endpoint(1),"127.0.0.1:15555");
+    assert!(status("unknown").is_err());
     assert!(slots("").unwrap().is_empty());
     assert_eq!(slots("1, 2,1").unwrap(),vec![1,2]);
     for bad in ["0","9","1,","127.0.0.1:1234","a"] { assert!(slots(bad).is_err()); }

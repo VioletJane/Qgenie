@@ -816,6 +816,59 @@ fn write_json(
     )
 }
 
+// A sandboxed iframe has an opaque origin. Strict session cookies may not
+// accompany its subresources. Embed only local raster images after login.
+fn embed_images(page: &[u8], mut load: impl FnMut(&str) -> Option<(String, Vec<u8>)>) -> Vec<u8> {
+    use base64::Engine;
+    let mut rest = page;
+    let mut out = Vec::new();
+    let mut budget = 4 * 1024 * 1024;
+    let mut count = 0;
+    while let Some(i) = rest.windows(5).position(|p| p.eq_ignore_ascii_case(b"<img ")) {
+        out.extend_from_slice(&rest[..i+5]);
+        rest = &rest[i+5..];
+        let Some(end) = rest.iter().position(|&c| c == b'>') else { break };
+        let tag = &rest[..end];
+        rest = &rest[end..];
+        let Some(start) = tag.windows(4).enumerate().find_map(|(i,p)| {
+            (p.eq_ignore_ascii_case(b"src=") && (i==0 || tag[i-1].is_ascii_whitespace())).then_some(i+4)
+        }) else { out.extend_from_slice(tag); continue };
+        let replacement = (|| {
+            let quote = *tag.get(start)?;
+            if !matches!(quote, b'"'|b'\'') { return None; }
+            let value = &tag[start+1..];
+            let len = value.iter().position(|&c| c==quote)?;
+            let path = std::str::from_utf8(&value[..len]).ok()?;
+            let path = path.strip_prefix("./").unwrap_or(path);
+            if path.starts_with('/') || path.contains("..") || path.contains([':', '\\', '%', '?', '#'])
+                || !matches!(path.rsplit('.').next()?, "png"|"jpg"|"jpeg"|"webp"|"gif") { return None; }
+            count += 1;
+            let (mime, data) = load(path)?;
+            if !mime.starts_with("image/") || data.len() > budget { return None; }
+            budget -= data.len();
+            Some((len,format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(data))))
+        })();
+        if let Some((len, uri)) = replacement {
+            out.extend_from_slice(&tag[..start+1]);
+            out.extend_from_slice(uri.as_bytes());
+            out.extend_from_slice(&tag[start+1+len..]);
+        } else { out.extend_from_slice(tag); }
+        if count >= 32 || budget == 0 { break; }
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+#[test]
+fn sandbox_embeds_only_local_images() {
+    let html = br#"<img src="assets/a.png"><img src='../bad.png'><img src="https://a/x.png"><img data-src='a.png'>"#;
+    let bytes = embed_images(html, |p| {
+        assert_eq!(p,"assets/a.png");
+        Some(("image/png".into(),vec![1,2,3]))
+    });
+    assert_eq!(String::from_utf8(bytes).unwrap(),String::from_utf8_lossy(html).replace("assets/a.png","data:image/png;base64,AQID"));
+}
+
 fn handle_http_conn(app: AppHandle, stream: TcpStream, stop: Arc<AtomicBool>) {
     let peer_ip = stream
         .peer_addr()
@@ -1210,7 +1263,12 @@ fn dispatch_http_req(
         let rel = &req.path["/plugins".len()..];
         match crate::plugin::serve(rel) {
             Ok((mime, data)) => {
+                let data = if mime.starts_with("text/html") {
+                    let base = rel.rsplit_once('/').map(|p| p.0).unwrap_or(rel);
+                    embed_images(&data, |path| crate::plugin::serve(&format!("{base}/{path}")).ok())
+                } else { data };
                 let extra = vec![
+                    ("X-Content-Type-Options", "nosniff".to_string()),
                     ("Content-Security-Policy", crate::PLUGIN_CSP.to_string()),
                     ("Cache-Control", "no-store".to_string()),
                 ];

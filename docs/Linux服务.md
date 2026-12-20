@@ -62,3 +62,11 @@ start 首次执行时自动拉取、创建和启动，也可用 pull 或 create 
 2. 在 /etc/qgenie/server.env 中设置 QGENIE_REDROID_SLOTS=1，多实例用逗号分隔。仅填写已分配给本服务的槽位。新槽位启动时自动添加本地 ADB 绑定，已有同地址的绑定保留原名。启动重试结束后可手动重新连接。取消自动连接时先从环境文件中移除相应编号，避免重启后重新绑定。
 3. 运行 sudo systemctl daemon-reload 和 sudo systemctl enable --now qgenie-server。修改环境文件后运行 sudo systemctl restart qgenie-server。WebUI 内的「断开」只断开 ADB，停止容器使用管理员命令。自动启动的桌面端和容器互不依赖。
 4. 同一台机器上的其他进程也可能连接回环 ADB，请限制主机账户访问。通过 SSH 隧道使用 WebUI，避免在公网开放 8765、5037 和实例端口。
+
+## 从浏览器使用
+
+在客户端终端运行 `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18765:127.0.0.1:8765 用户名@服务器`，保持终端打开，在 Chrome 或 Edge 打开 http://127.0.0.1:18765 。本地登录令牌见服务器数据目录的 data/config/webui.json，勿附在分享链接里。事件连接中断后按 1、2、4、8、16、30 秒退避，最长间隔 30 秒。会话失效时需重新登录。
+
+在实例的更多菜单中选择「管理 ReDroid」，检查 ADB 端口和连接状态，按需连接或断开。仅管理员配置的槽位显示此入口。服务器管理折叠区可复制终端命令，网页没有 Docker 权限。端口可达不代表 Android 已完成启动。
+
+插件页面通过登录校验后，WebUI 将静态 img 标签引用的同插件本地 PNG、JPEG、WebP、GIF 随页面交付，每页最多 32 次引用、原图合计 4 MiB。沙箱不接收登录凭据。动态路径和 CSS 背景图建议直接使用内嵌资源。

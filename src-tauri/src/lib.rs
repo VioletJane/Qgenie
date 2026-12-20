@@ -6717,6 +6717,8 @@ pub(crate) fn dispatch_web_rpc(
                 obj.insert("webMode".into(), serde_json::json!(true));
                 obj.insert("hostPlatform".into(), serde_json::json!(std::env::consts::OS));
                 obj.insert("hostArch".into(), serde_json::json!(std::env::consts::ARCH));
+                #[cfg(all(feature="server",not(feature="desktop")))]
+                obj.insert("redroidSlots".into(), serde_json::json!(service::configured()?));
                 obj.insert("standalone".into(), serde_json::json!(!cfg!(feature="desktop")));
             }
             Ok(v)
@@ -6795,6 +6797,8 @@ pub(crate) fn dispatch_web_rpc(
             Ok(serde_json::Value::Null)
         }
         "remote_test" => to_val(run_async(remote_test(st, arg_req(&args, "addr", "")?))?),
+        #[cfg(all(feature="server",not(feature="desktop")))]
+        "redroid_status" => service::status(&arg_req::<String>(&args, "name", "")?),
         "remote_connect" => to_val(run_async(remote_connect(st, arg_req(&args, "name", "")?))?),
         "remote_disconnect" => {
             run_async(remote_disconnect(

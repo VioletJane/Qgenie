@@ -5560,3 +5560,21 @@ html[data-theme="light"] .det-agent-tag.err{color:#DC2626;border-color:rgba(220,
 #repoProgress{width:100%;height:7px;margin:8px 0;accent-color:var(--agent);}
 #repoApply{color:var(--agent);}
 #repoApply.danger{color:var(--danger);}
+
+/* Standalone WebUI */
+#webOffline:not([hidden]){position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9998;padding:8px 16px;border:1px solid var(--border);border-radius:22px;color:var(--text);background:var(--panel);cursor:pointer;box-shadow:0 4px 18px #0001}
+#rdPanel{margin:auto;width:min(388px,94vw);padding:20px;border:1px solid var(--border);border-radius:16px;background:var(--panel);color:var(--text);font-size:13px}
+#rdPanel::backdrop{background:var(--scrim)}
+#rdPanel header,.rd-line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#rdPanel strong{font-size:16px;overflow-wrap:anywhere}
+#rdPanel button{border:0;border-radius:8px;padding:7px;color:inherit;font:inherit;background:transparent;cursor:pointer}
+#rdPanel button:hover{background:var(--hover)}
+#rdPanel #rdClose{font-size:19px;line-height:1}
+#rdInfo,#rdPanel details{color:var(--text-3);font-size:12px}
+#rdPanel details{margin-top:16px}
+#rdPanel summary{cursor:pointer}
+#rdPanel p{margin:10px 0;line-height:1.6}
+#rdPanel .rd-line{margin-top:12px}
+#rdPanel #rdLink{margin-top:10px;width:100%;padding:10px;background:var(--agent);color:var(--bg)}
+#rdLink:disabled{opacity:.55}
+#rdState{user-select:text}

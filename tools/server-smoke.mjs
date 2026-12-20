@@ -33,7 +33,11 @@ try {
   const login=await fetch(url+'/api/auth/login',{method:'POST',body:JSON.stringify({token})});
   assert.equal(login.status,200);
   const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
-  assert.equal((await (await rpc('env_info',headers)).json()).data.webMode,true);
+  const info=(await (await rpc('env_info',headers)).json()).data;
+  assert.equal(info.webMode,true);
+  assert.deepEqual(info.redroidSlots,[]);
+  assert.equal((await (await rpc('redroid_status',headers)).json()).ok,false);
+  assert.equal((await fetch(url+'/plugins/example/a.png')).status,401);
   const status=(await (await rpc('webui_status',headers)).json()).data;
   assert.ok(status.running && !status.token && !status.ctl_port && !status.mcp_enabled);
   for(const cmd of ['webui_config_set','quit_app','pick_folder','adb_shell'])
