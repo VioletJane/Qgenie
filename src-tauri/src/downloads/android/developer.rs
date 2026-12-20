@@ -34,7 +34,7 @@ fn valid(dir: &Path, id: &str) -> bool {
 fn missing() -> Vec<&'static str> {
     TOOLS.into_iter().filter(|id| !valid(&destination(id), id)).collect()
 }
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn developer_status() -> serde_json::Value {
     let missing = missing();
     let ready = missing.is_empty()
@@ -96,9 +96,9 @@ fn prepare_plan() -> Result<serde_json::Value, String> {
     *PLAN.lock().unwrap() = Some(list);
     Ok(result)
 }
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub async fn developer_plan() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(prepare_plan)
+    crate::bridge::async_runtime::spawn_blocking(prepare_plan)
         .await
         .map_err(|e| e.to_string())?
 }
@@ -245,7 +245,7 @@ impl Build<'_> {
         }
         if !offline {
             if let Some((url, _)) = crate::host::active_proxy() {
-                let u = tauri::Url::parse(&url).map_err(|_| "代理地址无效")?;
+                let u = url::Url::parse(&url).map_err(|_| "代理地址无效")?;
                 if !u.username().is_empty() {
                     return Err("Gradle 暂不支持带认证的代理，请改用本地代理或直连".into());
                 }

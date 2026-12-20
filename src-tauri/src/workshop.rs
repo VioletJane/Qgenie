@@ -27,9 +27,9 @@ pub(crate) struct Entry {
     draft: Option<Progress>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) async fn workshop_deliver(id:String,dest:String,mode:String,password:Option<String>)->Result<String,String>{
-    tauri::async_runtime::spawn_blocking(move||{
+    crate::bridge::async_runtime::spawn_blocking(move||{
         let (item,dir)=entry(&root()?,&id).ok_or("构建不存在")?;
         check_file(&item,&dir.join("app-debug.apk"))?;
         crate::downloads::android::developer::delivery::deliver(&dir,&item.package,&id,Path::new(&dest),&mode,password.as_deref().unwrap_or(""))
@@ -307,9 +307,9 @@ pub(crate) fn export(root: &Path, id: &str, dest: &Path) -> Result<String, Strin
     Ok(out.display().to_string())
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) async fn workshop_export(id: String, dest: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || export(&root()?, &id, Path::new(&dest)))
+    crate::bridge::async_runtime::spawn_blocking(move || export(&root()?, &id, Path::new(&dest)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -332,9 +332,9 @@ fn discard(root: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) fn workshop_discard(
-    state: tauri::State<'_, crate::AppState>,
+    state: crate::bridge::State<'_, crate::AppState>,
     id: String,
 ) -> Result<(), String> {
     for rt in state.agent.lock().unwrap().values() {
@@ -352,9 +352,9 @@ pub(crate) fn workshop_discard(
     discard(&root()?, &id)
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) async fn workshop_list() -> Result<Vec<Entry>, String> {
-    tauri::async_runtime::spawn_blocking(|| list(&root()?))
+    crate::bridge::async_runtime::spawn_blocking(|| list(&root()?))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -700,7 +700,7 @@ pub(crate) fn memory(id: &str) -> Result<serde_json::Value, String> {
     )
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) fn workshop_preview(id: String) -> Result<String, String> {
     use base64::Engine as _;
     let (_, dir) = entry(&root()?, &id).ok_or("未找到此版本")?;
@@ -721,14 +721,14 @@ pub(crate) fn workshop_preview(id: String) -> Result<String, String> {
         base64::engine::general_purpose::STANDARD.encode(png)
     ))
 }
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) fn workshop_memory(id: String) -> Result<serde_json::Value, String> {
     memory(&id)
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) async fn workshop_check(
-    app: tauri::AppHandle,
+    app: crate::bridge::AppHandle,
     preview: Option<bool>,
     profiles: Option<Vec<checks::Profile>>,
     upgrade: Option<bool>,
@@ -737,8 +737,8 @@ pub(crate) async fn workshop_check(
     serial: String,
     id: String,
 ) -> Result<String, String> {
-    use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || {
+    use crate::bridge::Manager;
+    crate::bridge::async_runtime::spawn_blocking(move || {
         let state = app.state::<crate::AppState>();
         let _guard = crate::avd::snapshots::Guard::take(&avd)?;
         if state.agent_rt(&avd).is_running() {
@@ -797,9 +797,9 @@ pub(crate) async fn workshop_check(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) async fn workshop_open(
-    state: tauri::State<'_, crate::AppState>,
+    state: crate::bridge::State<'_, crate::AppState>,
     avd: String,
     serial: String,
     id: String,
@@ -820,9 +820,9 @@ pub(crate) async fn workshop_open(
     )
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub(crate) async fn workshop_install(
-    state: tauri::State<'_, crate::AppState>,
+    state: crate::bridge::State<'_, crate::AppState>,
     avd: String,
     serial: String,
     id: String,
@@ -832,7 +832,7 @@ pub(crate) async fn workshop_install(
         return Err("请等待当前任务完成后再安装".into());
     }
     let adb = crate::checked_device(&state, &avd, &serial)?.adb;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::bridge::async_runtime::spawn_blocking(move || {
         let (item, dir) = entry(&root()?, &id).ok_or("应用文件已变化，请刷新工坊")?;
         let apk = dir.join("app-debug.apk");
         check_file(&item,&apk)?;

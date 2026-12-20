@@ -4,7 +4,7 @@
 //! 复用 `dispatch_web_rpc` 与运行中的 Qgenie 热通道，零新增 crate（纯 JSON-RPC 2.0 + std）。
 
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use crate::bridge::AppHandle;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 

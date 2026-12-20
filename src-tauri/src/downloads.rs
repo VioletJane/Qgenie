@@ -47,7 +47,7 @@ pub struct Status {
 }
 
 fn validate(p: &mut Package) -> Result<(), String> {
-    let url = tauri::Url::parse(&p.url).map_err(|_| "请输入 HTTPS 下载链接")?;
+    let url = url::Url::parse(&p.url).map_err(|_| "请输入 HTTPS 下载链接")?;
     if url.scheme() != "https"
         || !url.has_host()
         || !url.username().is_empty()
@@ -67,12 +67,12 @@ fn validate(p: &mut Package) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn component_status() -> Option<Status> {
     JOB.lock().unwrap().clone()
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn component_stop(cancel: bool) -> Result<(), String> {
     let job = JOB.lock().unwrap();
     if !job.as_ref().is_some_and(|j| j.busy) {
@@ -93,7 +93,7 @@ pub fn shutdown() {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn component_start(mut package: Package) -> Result<(), String> {
     validate(&mut package)?;
     start(None, move |progress| {

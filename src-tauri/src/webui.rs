@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::AppHandle;
+use crate::bridge::AppHandle;
 
 const INDEX_HTML: &str = include_str!("../../src/index.html");
 const STYLE_CSS: &str = include_str!("../../src/style.css");
@@ -124,7 +124,7 @@ pub struct WebUiStatus {
     pub external_allow_install: bool,
 }
 
-fn config_path() -> PathBuf {
+pub(crate) fn config_path() -> PathBuf {
     if let Some(p) = std::env::var_os("QGENIE_WEBUI_FILE") {
         let pb = PathBuf::from(p);
         if !pb.as_os_str().is_empty() {
@@ -176,30 +176,10 @@ pub fn save_config(cfg: &WebUiConfig) -> Result<WebUiConfig, String> {
 
 /// 生成易读且高熵的访问令牌（不含易混淆字符 0/O/1/I/l）。
 pub fn generate_token() -> String {
-    static SEQ: AtomicU64 = AtomicU64::new(1);
-    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-    let mut seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9e37_79b9_7f4a_7c15);
-    seed ^= (std::process::id() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
-    seed ^= SEQ.fetch_add(1, Ordering::Relaxed).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    let ptr_mix = (&SEQ as *const _ as usize) as u64;
-    seed ^= ptr_mix.rotate_left(17);
-
-    let mut out = String::with_capacity(16);
-    let mut x = seed;
-    for _ in 0..16 {
-        // SplitMix64 步进混合
-        x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = x;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        let idx = (z as usize) % ALPHABET.len();
-        out.push(ALPHABET[idx] as char);
-    }
-    out
+    let mut bytes = [0u8; 12];
+    getrandom::fill(&mut bytes).expect("OS random source unavailable");
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
 fn generate_sid() -> String {
@@ -421,7 +401,10 @@ pub fn status() -> WebUiStatus {
         bind_mode: cfg.bind_mode,
         bind_addr,
         port: cfg.port,
+        #[cfg(feature="desktop")]
         token: cfg.token,
+        #[cfg(not(feature="desktop"))]
+        token: String::new(),
         urls,
         error: g.error.clone(),
         clients: event_client_count(),
@@ -1245,6 +1228,11 @@ fn dispatch_http_req(
                 .is_ok();
             }
         }
+    }
+
+    #[cfg(not(feature="desktop"))]
+    if req.path.starts_with("/api/ctl/") || req.path.starts_with("/api/invoke/ctl_") || req.path == "/mcp" {
+        return write_json(writer,"403 Forbidden",&serde_json::json!({"ok":false,"error":"独立服务只提供 WebUI"}),&cache_no,keep_alive).is_ok();
     }
 
     // 5) 统一 RPC 桥接：POST /api/invoke/<cmd>

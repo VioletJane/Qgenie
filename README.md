@@ -4,6 +4,8 @@ Windows 桌面上的 Android 设备管理与 Agent 工作台。可连接本地�
 
 > 项目处于 Debug 阶段。源码仓库不包含个人数据、Android 模拟器引擎或系统镜像。桌面端支持从 Google 官方仓库按需安装运行组件。
 
+Linux x86-64 可试用[无界面 WebUI 服务](docs/Linux服务.md)，与桌面端共用 Rust 核心和前端。
+
 ## 快速开始
 
 1. 准备 Windows x64、WebView2、Rust MSVC 工具链、Visual Studio C++ 构建工具和 Node.js。构建感知助手还需要 JDK 17、Android SDK Platform 36 和可用的 Gradle 依赖。用 `helper/local.properties` 的 `sdk.dir` 指定编译用 SDK。

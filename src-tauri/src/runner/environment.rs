@@ -225,7 +225,7 @@ impl Changes {
                 return false;
             }
             if let Some(app) = rt.ui.lock().unwrap().clone() {
-                use tauri::Manager;
+                use crate::bridge::Manager;
                 let (key, serial) = {
                     let s = rt.session.lock().unwrap();
                     (s.key.clone(), s.device_serial.clone())

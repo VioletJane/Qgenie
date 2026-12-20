@@ -38,7 +38,7 @@ fn title(c:&ToolCall)->String{
         return format!("联网搜索「{}」",c.args["query"].as_str().unwrap_or("").chars().take(30).collect::<String>());
     }
     let action=if c.args["mode"]=="article" {"阅读网页"} else {"下载"};
-    let shown=tauri::Url::parse(url(c)).ok().and_then(|u|u.host_str().map(|h|format!("{h}{}",u.path()))).unwrap_or_default();
+    let shown=url::Url::parse(url(c)).ok().and_then(|u|u.host_str().map(|h|format!("{h}{}",u.path()))).unwrap_or_default();
     format!("{action} {}",shown.chars().take(70).collect::<String>())
 }
 fn request(c:&ToolCall, memory:&download::Memory,timeout:u64,cancel:&AtomicBool,progress:&dyn Fn(u64))->Reply{

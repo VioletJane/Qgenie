@@ -20,7 +20,7 @@ use crate::runner::{Device, Screen, engine::{self,Engine,Scope,Flow}};
 // The short lease also expires if the renderer disappears without detaching.
 static PREVIEW: Mutex<Option<(String,String,Instant)>> = Mutex::new(None);
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn stage_preview_owner(plugin: String, serial: String) {
     *PREVIEW.lock().unwrap() = (!plugin.is_empty() && !serial.is_empty())
         .then(|| (plugin,serial,Instant::now()));

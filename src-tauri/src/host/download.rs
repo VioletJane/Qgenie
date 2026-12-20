@@ -459,7 +459,7 @@ fn transfer(
     if cancelled() {return Err("下载已取消".into());}
     let referer = referer.map(str::trim).filter(|r| !r.is_empty());
     for value in std::iter::once(url).chain(referer) {
-        let parsed = tauri::Url::parse(value).map_err(|_| "请提供有效的下载链接和来源页")?;
+        let parsed = url::Url::parse(value).map_err(|_| "请提供有效的下载链接和来源页")?;
         if !(value.starts_with("http://") || value.starts_with("https://"))
             || value.chars().any(char::is_control)
             || !parsed.username().is_empty()
@@ -475,7 +475,7 @@ fn transfer(
     let apk = file.to_ascii_lowercase().ends_with(".apk")
         || name_from_url(url).to_ascii_lowercase().ends_with(".apk");
     let deadline=Instant::now()+Duration::from_secs(timeout.clamp(1,600));
-    let origin=tauri::Url::parse(url).unwrap().origin().ascii_serialization();
+    let origin=url::Url::parse(url).unwrap().origin().ascii_serialization();
     let network=memory::key(format!("{origin}|{proxy:?}"));
     let key=memory::key(format!("{network:?}|{url}|{referer:?}"));
     if !refresh {

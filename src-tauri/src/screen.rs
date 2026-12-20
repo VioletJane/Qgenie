@@ -3,7 +3,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use crate::bridge::{AppHandle, Manager};
 
 #[derive(Clone, serde::Serialize)]
 pub struct Frame {

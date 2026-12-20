@@ -87,15 +87,20 @@ pub fn images() -> PathBuf {
 }
 pub fn init() -> Result<(), String> {
     read()?;
-    for d in [config(), data().join("webview"), instances(), images()] {
+    for d in [config(), instances(), images()] {
         fs::create_dir_all(&d).map_err(|e| format!("无法创建 {}：{e}", d.display()))?;
     }
     // WebView2 appends EBWebView under its user data folder.
-    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data().join("webview"));
+    #[cfg(feature="desktop")]
+    {
+        let profile = data().join("webview");
+        fs::create_dir_all(&profile).map_err(|e|format!("无法创建 {}：{e}",profile.display()))?;
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER",profile);
+    }
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn set_storage_dir(kind: String, path: Option<String>) -> Result<PathBuf, String> {
     static LOCK: Mutex<()> = Mutex::new(());
     let _guard = LOCK.lock().unwrap();

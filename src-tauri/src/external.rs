@@ -41,7 +41,7 @@ pub fn takeover(serial:&str) {
 }
 
 /// 撤销所有外部会话授权，保留主 Agent 和设备连接。
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn external_revoke_all() -> usize {
     let mut n = 0;
     let mut sessions = SESSIONS.lock().unwrap();
@@ -55,7 +55,7 @@ pub fn external_revoke_all() -> usize {
     n
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn external_reply(id:u64, allow:bool) -> bool {
     let mut slot=ASK.lock().unwrap();
     if slot.as_ref().is_some_and(|(n,_)|*n==id) {
@@ -92,6 +92,11 @@ impl Operation<'_> {
     fn check(&self)->Result<(),String>{
         if self.cancel.load(Ordering::Acquire) {Err("用户已接管设备".into())} else {Ok(())}
     }
+    #[cfg(not(feature="desktop"))]
+    fn approve(&self, _:Option<&str>)->Result<(),String>{
+        Err("外部控制需要桌面确认，当前为无界面服务".into())
+    }
+    #[cfg(feature="desktop")]
     fn approve(&self, detail:Option<&str>)->Result<(),String>{
         self.check()?;
         if detail.is_none() && SESSIONS.lock().unwrap()[&self.session].allowed_until.is_some_and(|t| t>Instant::now()) {
@@ -274,7 +279,7 @@ pub fn dispatch(app:&AppHandle,source:&str,peer:&str,cmd:&str,mut a:Value)->Resu
         }
         "device_screen_power"=>{
             let id=st.streams.lock().unwrap().get(&serial).filter(|s|s.owner==op.target.key).map(|s|s.id).ok_or("请先连接投屏")?;
-            tauri::async_runtime::block_on(device_screen_power(st,serial,id,a["on"].as_bool().ok_or("缺少 on")?))?;
+            crate::bridge::async_runtime::block_on(device_screen_power(st,serial,id,a["on"].as_bool().ok_or("缺少 on")?))?;
             Ok(json!({"ok":true}))
         }
         "ctl_install"=>ctl_install_impl(&st,&serial,a["path"].as_str().unwrap()),

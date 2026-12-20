@@ -3,7 +3,7 @@ use super::*;
 pub mod developer;
 use crate::avd::{self, images, SdkPaths};
 use std::collections::BTreeMap;
-use tauri::Manager;
+use crate::bridge::Manager;
 
 pub(crate) static AVD: Mutex<()> = Mutex::new(());
 static CATALOG: Mutex<Vec<Item>> = Mutex::new(Vec::new());
@@ -266,9 +266,9 @@ fn fetch_for((folder, file): (&str, &str), development: bool) -> Result<Vec<Item
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub async fn android_online() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    crate::bridge::async_runtime::spawn_blocking(|| {
         let jobs = SOURCES.map(|src| std::thread::spawn(move || fetch(src)));
         let mut items = Vec::new();
         let mut errors = Vec::new();
@@ -375,7 +375,7 @@ fn ticket(items: &[Item]) -> String {
     }
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub fn android_plan(id: String) -> Result<serde_json::Value, String> {
     let items = plan(&avd::storage_paths(), &id)?;
     Ok(summary(&items))
@@ -433,8 +433,8 @@ fn install(
     result
 }
 
-#[tauri::command]
-pub fn android_install(app: tauri::AppHandle, id: String, accepted: String) -> Result<(), String> {
+#[cfg_attr(feature="desktop", tauri::command)]
+pub fn android_install(app: crate::bridge::AppHandle, id: String, accepted: String) -> Result<(), String> {
     let sdk = avd::storage_paths();
     let dev = id == "developer";
     let items = if dev {
@@ -556,9 +556,9 @@ fn local(sdk: &SdkPaths) -> serde_json::Value {
     }
     serde_json::json!({"items":items,"usage":usage,"adb":Path::new(&sdk.adb).is_file(),"engine":Path::new(&sdk.emulator).is_file(),"version":engine_version(sdk).map(|r|r.label())})
 }
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub async fn android_local() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(|| local(&avd::storage_paths()))
+    crate::bridge::async_runtime::spawn_blocking(|| local(&avd::storage_paths()))
         .await
         .map_err(|e| e.to_string())
 }
@@ -582,9 +582,9 @@ fn remove(sdk: &SdkPaths, id: &str) -> Result<(), String> {
     }
     Ok(())
 }
-#[tauri::command]
+#[cfg_attr(feature="desktop", tauri::command)]
 pub async fn android_remove(id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || remove(&avd::storage_paths(), &id))
+    crate::bridge::async_runtime::spawn_blocking(move || remove(&avd::storage_paths(), &id))
         .await
         .map_err(|e| e.to_string())?
 }

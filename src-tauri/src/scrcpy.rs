@@ -3,7 +3,7 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use crate::bridge::{AppHandle, Manager};
 
 /// 与 vendor/scrcpy-server.jar 严格对应，版本不一致 server 会直接退出。
 const VERSION: &str = "5.0.1";

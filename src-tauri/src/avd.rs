@@ -1222,6 +1222,7 @@ pub fn online_local_names(sdk: &SdkPaths) -> Vec<String> {
         .cloned().collect()
 }
 
+#[cfg(windows)]
 use crate::platform::kill_pid;
 
 /// 启动时调用：清掉本程序之前留下的孤儿 track-devices。

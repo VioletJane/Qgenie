@@ -110,7 +110,7 @@ const UA_CURL: &str = "curl/8.4.0";
 /// 解析 Windows「Internet 选项」里的代理字符串。
 ///
 /// 两种常见形态：
-/// ```
+/// ```text
 ///   127.0.0.1:7897                                  ← 单一代理
 ///   http=127.0.0.1:7897;https=127.0.0.1:7897        ← 按协议分开（Clash/v2ray 常见）
 /// ```
@@ -662,7 +662,7 @@ pub fn device_proxy_addr(proxy: &str) -> Option<String> {
 /// 给一个 URL 生成"先直连、再走镜像"的候选列表。
 ///
 /// 依据是实测（2026-11 这台机器）：
-/// ```
+/// ```text
 /// 直连 raw.githubusercontent   ✗ 000（被拦）
 /// jsDelivr                     ✗ 000
 /// ghproxy.net                  ✓ 200

@@ -38,7 +38,7 @@ use perception::read_screen;
 pub(crate) mod wait;
 #[cfg(test)]
 mod execution_tests;
-use tauri::Emitter;
+use crate::bridge::Emitter;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 // 截图的 base64 编码要用到 encode()
@@ -266,7 +266,7 @@ pub struct Runtime {
     /// 会话日志句柄。None = 这一轮不记日志（开文件失败 / 还没开始跑）。
     pub log: Mutex<Option<crate::store::SessionLog>>,
     /// 窗口句柄：用来把"agent 正在点的位置"实时推给前端画在画面上。
-    pub ui: Mutex<Option<tauri::AppHandle>>,
+    pub(crate) ui: Mutex<Option<crate::bridge::AppHandle>>,
     /// 这个 Runtime 属于哪个实例。插件工具的回复要靠它找回对应的 Runtime——
     /// 前端只知道"当前选中的实例"，而用户完全可以在 agent 跑的时候切台。
     pub avd: Mutex<String>,
@@ -4100,7 +4100,7 @@ pub fn run(
                                         final_reason=e;return Flow::Stop;
                                     }
                                     if let Some(app)=rt.ui.lock().unwrap().clone(){
-                                        use tauri::Manager;
+                                        use crate::bridge::Manager;
                                         let (key,serial)={let s=rt.session.lock().unwrap();(s.key.clone(),s.device_serial.clone())};
                                         if let Err(e)=crate::checked_device(&app.state::<crate::AppState>(),&key,&serial){
                                             final_reason=e;return Flow::Stop;

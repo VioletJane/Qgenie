@@ -1,0 +1,50 @@
+// Run against a local native qgenie-server build. Never reuse desktop data.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createServer } from 'node:net';
+import assert from 'node:assert/strict';
+
+const exe=resolve(process.argv[2] || 'src-tauri/target/debug/qgenie-server');
+const dir=mkdtempSync(join(tmpdir(),'qgenie-server-'));
+const token=randomBytes(24).toString('hex');
+const listener=createServer().listen(0,'127.0.0.1');
+await once(listener,'listening');
+const port=listener.address().port;
+await new Promise(resolve=>listener.close(resolve));
+const url='http://127.0.0.1:'+port;
+const env={...process.env,QGENIE_WEB_TOKEN:token,QGENIE_HOME:dir};
+for(const key of Object.keys(env)) if(key.startsWith('QGENIE_') && !['QGENIE_WEB_TOKEN','QGENIE_HOME'].includes(key)) delete env[key];
+const child=spawn(exe,['--stop-on-eof','--port',String(port)],{env,windowsHide:true,stdio:['pipe','ignore','pipe']});
+const done=once(child,'exit');
+let logs='';
+child.stderr.on('data',chunk=>{logs+=chunk});
+const rpc=(cmd,headers={})=>fetch(url+'/api/invoke/'+cmd,{method:'POST',headers,body:'{}',signal:AbortSignal.timeout(3000)});
+try {
+  for(let i=0;i<150 && !logs.includes('Qgenie WebUI listening') && child.exitCode===null;i++)
+    await new Promise(r=>setTimeout(r,100));
+  assert.ok(logs.includes('Qgenie WebUI listening'),logs);
+  assert.ok(!logs.includes(token));
+  assert.equal((await fetch(url)).status,200);
+  assert.equal((await rpc('env_info')).status,401);
+  const login=await fetch(url+'/api/auth/login',{method:'POST',body:JSON.stringify({token})});
+  assert.equal(login.status,200);
+  const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
+  assert.equal((await (await rpc('env_info',headers)).json()).data.webMode,true);
+  const status=(await (await rpc('webui_status',headers)).json()).data;
+  assert.ok(status.running && !status.token && !status.ctl_port && !status.mcp_enabled);
+  for(const cmd of ['webui_config_set','quit_app','pick_folder','adb_shell'])
+    assert.equal((await (await rpc(cmd,headers)).json()).ok,false);
+  assert.equal((await rpc('ctl_status',headers)).status,403);
+  assert.ok(!existsSync(join(dir,'data','webview')));
+  assert.ok(!existsSync(join(dir,'data','config','webui.json')));
+  child.stdin.end();
+  assert.equal((await done)[0],0);
+  console.log('WebUI auth, runtime state, desktop boundaries, ephemeral token and clean stop OK');
+} finally {
+  if(child.exitCode===null) { child.kill(); await done; }
+  rmSync(dir,{recursive:true,force:true});
+}
