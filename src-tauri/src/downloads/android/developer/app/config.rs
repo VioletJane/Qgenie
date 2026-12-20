@@ -70,7 +70,7 @@ pub fn reserve(package:&str)->Result<u64,String>{
     Ok(code)
 }
 pub fn inspect(apk:&Path,package:&str,meta:&mut Value)->Result<Vec<String>,String>{
-    let mut cmd=crate::host::background(root().join("sdk/build-tools/34.0.0/aapt2.exe"));
+    let mut cmd=crate::host::background(destination("build-tools").join(crate::platform::executable("aapt2")));
     cmd.args(["dump","badging"]).arg(apk);
     let raw=crate::ui::Budget::default().output(&mut cmd)?;
     let text=String::from_utf8_lossy(&raw);

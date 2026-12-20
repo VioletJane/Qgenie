@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -424,58 +424,8 @@ fn parse_named_entry(name: &str, spec: &Value) -> Result<McpServerConfig, String
 
 /* ================= Stdio 传输层 ================= */
 
-/// Windows 下解析 `npx`/`uvx` 等 `.cmd`/`.exe` shim，避免 `Command::new("npx")` 找不到程序。
-#[cfg(windows)]
-fn resolve_program(cmd: &str) -> PathBuf {
-    let p = Path::new(cmd);
-    if p.is_absolute() || cmd.contains('\\') || cmd.contains('/') {
-        return p.to_path_buf();
-    }
-    let has_ext = p.extension().is_some();
-    let exts: Vec<String> = if has_ext {
-        vec![String::new()]
-    } else {
-        std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into())
-            .split(';')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect()
-    };
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            for ext in &exts {
-                let cand = dir.join(format!("{cmd}{ext}"));
-                if cand.is_file() {
-                    return cand;
-                }
-            }
-        }
-    }
-    PathBuf::from(cmd)
-}
-
-#[cfg(not(windows))]
-fn resolve_program(cmd: &str) -> PathBuf {
-    PathBuf::from(cmd)
-}
-
-fn kill_process_tree(pid: u32) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &pid.to_string()])
-            .creation_flags(0x0800_0000)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = pid;
-    }
-}
+use crate::platform::resolve_mcp_program as resolve_program;
+use crate::platform::kill_tree as kill_process_tree;
 
 struct StdioClient {
     pid: u32,
@@ -490,7 +440,7 @@ struct StdioClient {
 impl StdioClient {
     fn spawn(cfg: &McpServerConfig) -> Result<Arc<Self>, String> {
         let prog = resolve_program(&cfg.command);
-        let mut cmd = Command::new(&prog);
+        let mut cmd = crate::platform::background(&prog);
         cmd.args(&cfg.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -500,11 +450,6 @@ impl StdioClient {
         }
         for (k, v) in &cfg.env {
             cmd.env(k, v);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
 
         let mut child = cmd
@@ -771,7 +716,7 @@ impl HttpClient {
         std::fs::write(&body_path, body.to_string())
             .map_err(|e| format!("写 MCP 请求体失败：{e}"))?;
 
-        let mut cmd = Command::new("curl");
+        let mut cmd = crate::platform::background("curl");
         cmd.args([
             "-sS",
             "--ssl-no-revoke",
@@ -805,11 +750,6 @@ impl HttpClient {
         }
         cmd.args(["-d", &format!("@{}", body_path.display())]);
         let proxy_on = crate::host::apply_curl_proxy(&mut cmd);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
 
         let mut out = cmd.output();
         let _ = std::fs::remove_file(&body_path);

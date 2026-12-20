@@ -28,11 +28,7 @@ pub struct LogQuery {
 fn sh(adb: &str, serial: &str, cmd: &str) -> Result<String, String> {
     let mut c = crate::host::background(adb);
     c.args(["-s", serial, "shell", cmd]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut c);
     let out = c.output().map_err(|e| format!("adb 调用失败: {e}"))?;
     Ok(String::from_utf8_lossy(&out.stdout).replace('\r', ""))
 }
@@ -197,11 +193,7 @@ pub fn logcat_stream_start(adb: &str, serial: &str) -> Result<u64, String> {
     cmd.args(["-s", serial, "logcat", "-v", "threadtime", "-T", "200"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("启动实时 logcat 失败: {e}"))?;
@@ -319,11 +311,7 @@ pub fn stop_all_logcats() {
 pub fn clear_logs(adb: &str, serial: &str) -> Result<(), String> {
     let mut c = crate::host::background(adb);
     c.args(["-s", serial, "logcat", "-c"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut c);
     let out = c.output().map_err(|e| format!("清空 logcat 失败: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -1187,11 +1175,7 @@ pub(crate) fn apk_package(sdk_root: &str, file: &str) -> Option<String> {
 pub(crate) fn apk_identity(sdk_root:&str,file:&str)->Option<(String,String)> {
     let mut cmd = Command::new(find_aapt_tool(sdk_root)?);
     cmd.args(["dump", "badging", file]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut cmd);
     let bytes = crate::ui::Budget::default().output(&mut cmd).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let package = text.lines().find_map(|s| s.strip_prefix("package: name='"))?.split_once('\'')?.0;
@@ -1232,13 +1216,9 @@ fn aapt_in_sdk(sdk_root: &str) -> Option<std::path::PathBuf> {
         .collect();
     vers.sort();
     vers.reverse();
-    let names = if cfg!(windows) {
-        ["aapt2.exe", "aapt.exe"]
-    } else {
-        ["aapt2", "aapt"]
-    };
+    let names = ["aapt2","aapt"].map(crate::platform::executable);
     for v in vers {
-        for n in names {
+        for n in &names {
             let cand = v.join(n);
             if cand.is_file() {
                 return Some(cand);
@@ -1287,7 +1267,7 @@ fn apk_signature(aapt: &std::path::Path, file: &std::path::Path) -> Result<Strin
         .map(std::path::PathBuf::from)
         .map(|p| {
             p.join("bin")
-                .join(if cfg!(windows) { "java.exe" } else { "java" })
+                .join(crate::platform::executable("java"))
         })
         .filter(|p| p.is_file())
         .unwrap_or_else(|| std::path::PathBuf::from("java"));
@@ -1916,11 +1896,7 @@ pub fn device_shell(adb: &str, serial: &str, cmd: &str, as_root: bool, timeout: 
 
     let mut command = crate::host::background(adb);
     command.args(["-s", serial, "shell", &final_cmd]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut command);
     // 复用限时双管道读取，避免大输出写满管道后 adb 与宿主互相等待。
     let budget = crate::ui::Budget {
         end: std::time::Instant::now() + std::time::Duration::from_secs(timeout),
@@ -2044,11 +2020,7 @@ pub fn emu_ctl(adb: &str, serial: &str, cmd: &str) -> Result<String, String> {
         .args(&words)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut command);
     let mut child = command
         .spawn()
         .map_err(|e| format!("启动 adb emu 失败: {e}"))?;

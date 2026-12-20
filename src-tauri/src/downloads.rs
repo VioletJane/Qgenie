@@ -5,7 +5,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         atomic::{AtomicU8, Ordering},
         Mutex,
@@ -264,18 +264,7 @@ fn transfer(p: &Package, dir: &Path, stop: &AtomicU8, progress: &Progress) -> Re
         }
         space(dir, p.size.unwrap_or(offset) - offset)?;
         progress("下载中", offset, p.size);
-        #[cfg(windows)]
-        let mut cmd = Command::new(
-            PathBuf::from(std::env::var_os("SystemRoot").ok_or("缺少 Windows 系统目录")?)
-                .join("System32/curl.exe"),
-        );
-        #[cfg(not(windows))]
-        let mut cmd = Command::new("curl");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
+        let mut cmd = crate::platform::curl()?;
         let protocol = if cfg!(test) { "=http,https" } else { "=https" };
         cmd.args([
             "-q",

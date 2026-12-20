@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -298,52 +298,8 @@ impl Rpc {
 ///   2. 程序目录下的 `runtime\node\node.exe`：为将来打包内置 Node 留的位置
 ///   3. 常见安装位置：Program Files / LOCALAPPDATA 的 nodejs、nvm 的版本目录
 ///   4. `node`：交给 PATH，最后再试
-pub fn node_exe() -> String {
-    if let Ok(v) = std::env::var("QGENIE_NODE") {
-        let v = v.trim().to_string();
-        if !v.is_empty() {
-            return v;
-        }
-    }
-    for p in node_candidates() {
-        if p.is_file() {
-            return p.to_string_lossy().to_string();
-        }
-    }
-    "node".to_string()
-}
-
-/// 探测过的候选路径。单独抽出来是为了让错误信息能列出「我找过哪儿」——
-/// 用户照着列表一看就知道自己的安装位置在不在里面。
-pub fn node_candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    out.push(crate::paths::runtime().join("node/node.exe"));
-    #[cfg(windows)]
-    {
-        for env in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
-            if let Some(base) = std::env::var_os(env) {
-                out.push(PathBuf::from(base).join("nodejs").join("node.exe"));
-            }
-        }
-        // nvm-windows：%APPDATA%\nvm\v22.1.0\node.exe，版本目录名排序不保证新，
-        // 所以取"能读到的最新一个"——老版本也能跑，只是不如新的稳。
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            let nvm = PathBuf::from(appdata).join("nvm");
-            let mut found: Vec<PathBuf> = std::fs::read_dir(&nvm)
-                .map(|rd| {
-                    rd.flatten()
-                        .map(|e| e.path().join("node.exe"))
-                        .filter(|p| p.is_file())
-                        .collect()
-                })
-                .unwrap_or_default();
-            found.sort();
-            found.reverse();
-            out.extend(found);
-        }
-    }
-    out
-}
+pub use crate::platform::node_exe;
+use crate::platform::node_candidates;
 
 /// 启动失败时给用户看的话。区分「没找到 Node」和「找到了但起不来」：
 /// 前者要装/指路，后者要查权限或文件损坏，处理方向完全不同。
@@ -436,7 +392,7 @@ impl Sidecar {
         spec: Spec,
     ) -> Result<Sidecar, String> {
         let exe = node_exe();
-        let mut cmd = Command::new(&exe);
+        let mut cmd = crate::platform::background(&exe);
         cmd.arg(entry)
             .current_dir(plugin_dir)
             .env("QGENIE_PLUGIN_ID", id)
@@ -444,12 +400,6 @@ impl Sidecar {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // Windows 上不加这个会闪一个黑框，用户会以为是报错
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
         let mut child = cmd.spawn().map_err(|e| {
             format!("{}（底层错误：{e}）", spawn_hint(&exe, &node_candidates()))
         })?;

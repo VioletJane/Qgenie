@@ -229,29 +229,8 @@ pub(crate) fn compile(
     let code_number=config::reserve(&package)?;
     let mut args=args.clone();
     let result = (|| {
-        project(&work, &package, label, code)?;
         let compose = args["compose"] == true;
-        if compose {
-            let script = BUILD
-                .replace("dev.qgenie.probe", &package)
-                .replace(
-                    "plugins {",
-                    "plugins {\n    id 'org.jetbrains.kotlin.plugin.compose' version '2.0.21'",
-                )
-                .replace("android {", "android {\n    buildFeatures { compose true }");
-            fs::write(
-                work.join("build.gradle"),
-                script
-                    + r#"
-dependencies {
-    implementation platform('androidx.compose:compose-bom:2024.12.01')
-    implementation 'androidx.activity:activity-compose:1.10.0'
-    implementation 'androidx.compose.material3:material3'
-}
-"#,
-            )
-            .map_err(io)?;
-        }
+        project(&work, &package, label, code, compose)?;
         for (name, body) in files {
             if name != MAIN && source_name(name) {
                 let dest=work.join("src/main/java").join(name);

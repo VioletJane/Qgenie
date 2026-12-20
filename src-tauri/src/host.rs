@@ -987,50 +987,7 @@ pub fn unpack(file: &str, into: Option<&str>) -> Result<String, String> {
     ))
 }
 
-/// Windows 下按 PATH + PATHEXT 解析白名单程序路径（优先 .exe，避免经由 cmd /C 导致参数被 shell 二次解析）。
-#[cfg(windows)]
-fn resolve_host_program(prog: &str) -> PathBuf {
-    let p = Path::new(prog);
-    if p.is_absolute() || prog.contains('\\') || prog.contains('/') {
-        return p.to_path_buf();
-    }
-    if p.extension().is_some() {
-        if let Some(paths) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&paths) {
-                let cand = dir.join(prog);
-                if executable(&cand) {
-                    return cand;
-                }
-            }
-        }
-        return PathBuf::from(prog);
-    }
-    // 优先找 .exe（直接 CreateProcess，不经 cmd.exe），再退回 .cmd/.bat/.com
-    let exts = [".exe", ".EXE", ".cmd", ".CMD", ".bat", ".BAT", ".com", ".COM"];
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            for ext in exts {
-                let cand = dir.join(format!("{prog}{ext}"));
-                if executable(&cand) {
-                    return cand;
-                }
-            }
-        }
-    }
-    PathBuf::from(prog)
-}
-
-fn executable(path: &Path) -> bool {
-    // Windows 的应用商店执行别名不能用作解释器。
-    path.is_absolute() && path.is_file() && !path.parent().and_then(Path::file_name)
-        .is_some_and(|dir| dir.eq_ignore_ascii_case("WindowsApps"))
-}
-
-#[cfg(not(windows))]
-fn resolve_host_program(prog: &str) -> PathBuf {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|dir| dir.join(prog)).find(|p| executable(p)).unwrap_or_else(|| prog.into())
-}
+use crate::platform::{resolve_host_program, usable_program as executable};
 
 fn installed(name: &str) -> Option<PathBuf> {
     let path = if name == "node" {
@@ -1393,18 +1350,7 @@ fn execute_command(
 }
 
 /// Windows 上必须整棵树杀：kill 父进程后 `npm` 的子进程会留在后台继续跑。
-pub(crate) fn kill_tree(pid: u32) {
-    let mut cmd = crate::host::background("taskkill");
-    cmd.args(["/F", "/T", "/PID", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let _ = cmd.output();
-}
+pub(crate) use crate::platform::kill_tree;
 
 #[cfg(test)]
 mod tests {
@@ -1805,15 +1751,7 @@ mod tests {
 }
 
 // GUI 进程没有父控制台，后台命令不应单独弹出窗口。
-pub(crate) fn background(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut cmd = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd
-}
+pub(crate) use crate::platform::background;
 
 // 只收管本程序启动的常驻客户端，不按名称或 PID 扫杀共享 ADB、模拟器。
 type ServiceChild = std::sync::Mutex<std::process::Child>;

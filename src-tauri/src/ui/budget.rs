@@ -50,11 +50,7 @@ impl<'a> Budget<'a> {
     // Shell 调用方还需要退出码和标准错误。
     pub fn output_with_status(self, cmd: &mut Command) -> Result<std::process::Output, String> {
         self.remaining()?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
+        crate::platform::configure(cmd);
         let mut child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -117,11 +113,7 @@ impl<'a> Budget<'a> {
 fn 大输出同时排空双管道并保留退出码() {
     let mut cmd = Command::new(crate::runtime::node_exe());
     cmd.args(["-e", "process.stdout.write('x'.repeat(262144)); process.stderr.write('y'.repeat(262144)); process.exitCode=7"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut cmd);
     let out = Budget::default().output_with_status(&mut cmd).unwrap();
     assert_eq!(out.status.code(), Some(7));
     assert_eq!(out.stdout.len(), 262144);

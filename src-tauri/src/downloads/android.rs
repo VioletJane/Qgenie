@@ -119,15 +119,15 @@ fn parse_for(xml: &str, folder: &str, development: bool) -> Result<Vec<Item>, St
         }
         let rev = p.revision;
         let (id, name, api, tag) = match p.path.split(';').collect::<Vec<_>>().as_slice() {
-            ["platforms", "android-35"] if development => (
+            ["platforms", v] if development && *v == format!("android-{}",developer::catalog::KIT.api) => (
                 "platform".into(),
-                "Android SDK Platform 35".into(),
-                35,
+                format!("Android SDK Platform {}",developer::catalog::KIT.api),
+                developer::catalog::KIT.api,
                 String::new(),
             ),
-            ["build-tools", "34.0.0"] if development => (
+            ["build-tools", v] if development && *v == developer::catalog::KIT.tools => (
                 "build-tools".into(),
-                "Build Tools 34.0.0".into(),
+                format!("Build Tools {v}"),
                 0,
                 String::new(),
             ),
@@ -181,7 +181,7 @@ fn parse_for(xml: &str, folder: &str, development: bool) -> Result<Vec<Item>, St
             .and_then(|a| {
                 a.list.into_iter().find(|a| {
                     a.complete.is_some()
-                        && (a.os.as_deref() == Some("windows") || api > 0 && a.os.is_none())
+                        && (a.os.as_deref() == Some(crate::platform::OS) || api > 0 && a.os.is_none())
                         && matches!(a.arch.as_deref(), None | Some("x64" | "x86_64"))
                 })
             })
@@ -234,15 +234,7 @@ fn fetch(src: (&str, &str)) -> Result<Vec<Item>, String> {
     fetch_for(src, false)
 }
 fn fetch_for((folder, file): (&str, &str), development: bool) -> Result<Vec<Item>, String> {
-    let mut cmd = Command::new(
-        PathBuf::from(std::env::var_os("SystemRoot").ok_or("缺少系统目录")?)
-            .join("System32/curl.exe"),
-    );
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
+    let mut cmd = crate::platform::curl()?;
     cmd.args([
         "-q",
         "-fsS",
@@ -420,10 +412,10 @@ fn install(
             _ => "x86_64",
         });
         match id {
-            "emulator" if !folder.join("emulator.exe").is_file() => {
+            "emulator" if !folder.join(crate::platform::executable("emulator")).is_file() => {
                 return Err("模拟器引擎不完整".into())
             }
-            "platform-tools" if !folder.join("adb.exe").is_file() => {
+            "platform-tools" if !folder.join(crate::platform::executable("adb")).is_file() => {
                 return Err("ADB 工具不完整".into())
             }
             "emulator" | "platform-tools" => {}

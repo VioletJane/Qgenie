@@ -310,6 +310,7 @@ impl Workshop {
         }
         let mut data: serde_json::Value = serde_json::from_str(&ctx).map_err(|e| e.to_string())?;
         if filter.is_none(){
+            data["available_dependencies"]=serde_json::json!(crate::downloads::android::developer::catalog::aliases()?);
             if let Some(note)=p.files.get("PROJECT.md"){
                 data["note_preview"]=json!(note.chars().take(480).collect::<String>());
             }

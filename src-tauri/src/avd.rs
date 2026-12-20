@@ -161,12 +161,12 @@ pub fn find_sdk() -> Result<SdkPaths, String> {
 }
 pub fn storage_paths()->SdkPaths{
     let root=crate::paths::sdk();
-    let adb=root.join("platform-tools/adb.exe");
+    let adb=root.join("platform-tools").join(crate::platform::executable("adb"));
     SdkPaths {
         image_root: crate::paths::images(),
         avd_home: crate::paths::instances().display().to_string(),
         root: root.display().to_string(),
-        emulator: root.join("emulator/emulator.exe").display().to_string(),
+        emulator: root.join("emulator").join(crate::platform::executable("emulator")).display().to_string(),
         adb: adb.display().to_string(),
     }
 }
@@ -715,7 +715,7 @@ fn sysdir_for_parts(api: &str, tag: &str, abi: &str) -> String {
 }
 
 /// 实例名合法性：只用字母数字和 . _ -，避免路径注入。
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name
@@ -1162,11 +1162,7 @@ fn physical_meta_cached(sdk: &SdkPaths, serial: &str) -> PhysicalMeta {
         "shell",
         "getprop ro.product.model; echo __P__; getprop ro.product.manufacturer; echo __P__; getprop ro.build.version.release; echo __P__; wm size; echo __P__; wm density; echo __P__; getprop ro.serialno",
     ]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut cmd);
     let meta = cmd
         .output()
         .map(|o| parse_physical_probe(&String::from_utf8_lossy(&o.stdout), serial))
@@ -1226,23 +1222,7 @@ pub fn online_local_names(sdk: &SdkPaths) -> Vec<String> {
         .cloned().collect()
 }
 
-fn kill_pid(pid: u32) {
-    if pid == 0 {
-        return;
-    }
-    #[cfg(windows)]
-    {
-        let _ = crate::host::background("taskkill")
-            .args(["/PID", &pid.to_string(), "/F"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output();
-    }
-    #[cfg(not(windows))]
-    {
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-    }
-}
+use crate::platform::kill_pid;
 
 /// 启动时调用：清掉本程序之前留下的孤儿 track-devices。
 /// 只杀「命令行以 track-devices 结尾、且父进程已不存在」的，不会误伤别的东西。
@@ -1455,11 +1435,7 @@ pub fn list_devices(sdk: &SdkPaths) -> Result<Vec<DeviceInfo>, String> {
 fn adb_devices_once(sdk: &SdkPaths) -> Result<Vec<DeviceInfo>, String> {
     let mut cmd = crate::host::background(&sdk.adb);
     cmd.arg("devices");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut cmd);
     let out = cmd.output().map_err(|e| format!("无法调用 adb: {e}"))?;
 
     let text = String::from_utf8_lossy(&out.stdout);
@@ -1836,11 +1812,7 @@ pub fn probe_remote_device(adb: &str, raw_addr: &str) -> Result<RemoteProbe, Str
 pub fn disconnect_remote(adb: &str, addr: &str) {
     let mut cmd = crate::host::background(adb);
     cmd.args(["disconnect", addr]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut cmd);
     let _ = cmd.output();
 }
 
@@ -1896,11 +1868,7 @@ pub fn adb_pair(adb: &str, raw_addr: &str, raw_code: &str) -> Result<String, Str
     }
     let mut cmd = crate::host::background(adb);
     cmd.args(["pair", &addr, code]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut cmd);
     let out = cmd.output().map_err(|e| format!("调用 adb pair 失败: {e}"))?;
     let msg = format!(
         "{}{}",
@@ -1940,11 +1908,7 @@ pub fn adb_enable_tcpip(adb: &str, serial: &str, port: u16) -> Result<String, St
     let run_sh = |arg: &str| -> String {
         let mut c = crate::host::background(adb);
         c.args(["-s", s, "shell", arg]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            c.creation_flags(0x0800_0000);
-        }
+        crate::platform::configure(&mut c);
         c.output()
             .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
             .unwrap_or_default()
@@ -1956,11 +1920,7 @@ pub fn adb_enable_tcpip(adb: &str, serial: &str, port: u16) -> Result<String, St
 
     let mut tcp = crate::host::background(adb);
     tcp.args(["-s", s, "tcpip", &port.to_string()]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        tcp.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut tcp);
     let tcp_out = tcp.output().map_err(|e| format!("执行 adb tcpip 失败: {e}"))?;
     if !tcp_out.status.success() {
         let err = String::from_utf8_lossy(&tcp_out.stderr).trim().to_string();
@@ -1971,11 +1931,7 @@ pub fn adb_enable_tcpip(adb: &str, serial: &str, port: u16) -> Result<String, St
     let addr = format!("{ip}:{port}");
     let mut conn = crate::host::background(adb);
     conn.args(["connect", &addr]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        conn.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut conn);
     let conn_out = conn.output().map_err(|e| format!("执行 adb connect 失败: {e}"))?;
     let msg = format!(
         "{}{}",

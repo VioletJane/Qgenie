@@ -1,52 +1,44 @@
 //! Optional APK build kit. Only host-owned Gradle scripts are executed.
 use super::*;
-const VERSION: &str = "jdk17-gradle8.9-agp8.7.3-kotlin2.0.21-api35-tools34-v1";
-const TOOLS: [(&str, &str, &[&str]); 4] = [
-    (
-        "jdk",
-        "jdk",
-        &["bin/java.exe", "bin/javac.exe", "bin/keytool.exe"],
-    ),
-    ("gradle", "gradle", &["lib/gradle-launcher-8.9.jar"]),
-    (
-        "platform",
-        "sdk/platforms/android-35",
-        &["android.jar", "source.properties"],
-    ),
-    (
-        "build-tools",
-        "sdk/build-tools/34.0.0",
-        &["aapt2.exe", "lib/apksigner.jar", "zipalign.exe", "d8.bat"],
-    ),
-];
+use std::process::Command;
+pub(crate) mod catalog;
+use catalog::KIT;
+const TOOLS: [&str;4] = ["jdk","gradle","platform","build-tools"];
+fn launcher() -> String { format!("gradle/lib/gradle-launcher-{}.jar", KIT.gradle) }
 static PLAN: Mutex<Option<Vec<Item>>> = Mutex::new(None);
 fn root() -> PathBuf {
     crate::paths::root().join("developer")
 }
 pub(super) fn is_tool(id: &str) -> bool {
-    TOOLS.iter().any(|t| t.0 == id)
+    TOOLS.contains(&id)
 }
 pub(super) fn destination(id: &str) -> PathBuf {
-    root().join(TOOLS.iter().find(|t| t.0 == id).unwrap().1)
+    match id {
+        "platform" => root().join(format!("sdk/platforms/android-{}", KIT.api)),
+        "build-tools" => root().join(format!("sdk/build-tools/{}", KIT.tools)),
+        "gradle" | "jdk" => root().join(id),
+        _ => unreachable!("unknown SDK component"),
+    }
 }
 fn valid(dir: &Path, id: &str) -> bool {
-    TOOLS
-        .iter()
-        .find(|t| t.0 == id)
-        .is_some_and(|t| t.2.iter().all(|p| len(&dir.join(p)) > 0))
+    let has = |file:&str| len(&dir.join(file)) > 0;
+    match id {
+        "jdk" => ["java","javac","keytool"].iter().all(|s|has(&format!("bin/{}",crate::platform::executable(s)))),
+        "gradle" => has(&format!("lib/gradle-launcher-{}.jar", KIT.gradle)),
+        "platform" => has("android.jar") && has("source.properties"),
+        "build-tools" => has(&crate::platform::executable("aapt2")) && has("lib/apksigner.jar")
+            && has(&crate::platform::executable("zipalign")) && has(if cfg!(windows) {"d8.bat"} else {"d8"}),
+        _ => false,
+    }
 }
 fn missing() -> Vec<&'static str> {
-    TOOLS
-        .iter()
-        .filter(|t| !valid(&root().join(t.1), t.0))
-        .map(|t| t.0)
-        .collect()
+    TOOLS.into_iter().filter(|id| !valid(&destination(id), id)).collect()
 }
 #[tauri::command]
 pub fn developer_status() -> serde_json::Value {
     let missing = missing();
     let ready = missing.is_empty()
-        && fs::read_to_string(root().join("verified")).as_deref().ok() == Some(VERSION);
+        && fs::read_to_string(root().join("verified")).as_deref().ok() == Some(KIT.marker.as_str());
     serde_json::json!({"ready":ready,"missing":missing,"path":root()})
 }
 
@@ -72,17 +64,11 @@ fn pinned(id: &str, name: &str, url: &str, size: u64, sum: &str) -> Item {
 fn prepare_plan() -> Result<serde_json::Value, String> {
     let need = missing();
     let mut list = Vec::new();
-    if need.contains(&"jdk") {
-        list.push(pinned("jdk","Amazon Corretto JDK 17","https://corretto.aws/downloads/resources/17.0.21.1.2/amazon-corretto-17.0.21.1.2-windows-x64-jdk.zip",188398640,"2c8f079d861a42574718085186dccd0a15376dd6922f6abd395b4be436d780c2"));
-    }
-    if need.contains(&"gradle") {
-        list.push(pinned(
-            "gradle",
-            "Gradle 8.9",
-            "https://downloads.gradle.org/distributions/gradle-8.9-bin.zip",
-            136114148,
-            "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab",
-        ));
+    for id in ["jdk","gradle"] {
+        if need.contains(&id) {
+            let a = &KIT.archives[id];
+            list.push(pinned(id,&a.name,&a.url,a.size,&a.sha256));
+        }
     }
     if need.len() > list.len() {
         let packages = fetch_for(SOURCES[0], true)?;
@@ -100,7 +86,7 @@ fn prepare_plan() -> Result<serde_json::Value, String> {
     }
     for item in &mut list {
         item.package.fallback = match item.id.as_str() {
-            "gradle" => Some("https://repo.huaweicloud.com/gradle/gradle-8.9-bin.zip".into()),
+            "gradle" => KIT.archives["gradle"].mirror.clone(),
             "platform" | "build-tools" => item.package.url.strip_prefix(BASE)
                 .map(|name| format!("https://redirector.gvt1.com/edgedl/android/repository/{name}")),
             _ => None,
@@ -160,29 +146,12 @@ pub(super) fn publish(stage: &Path, dest: &Path, id: &str) -> Result<(), String>
     Ok(())
 }
 
-static KIT: Mutex<()> = Mutex::new(());
+static KIT_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) fn lock() -> Result<std::sync::MutexGuard<'static, ()>, String> {
-    KIT.try_lock()
+    KIT_LOCK.try_lock()
         .map_err(|_| "开发环境正在使用中，请稍后重试".into())
 }
 
-const BUILD: &str = r#"
-plugins {
-    id 'com.android.application' version '8.7.3'
-    id 'org.jetbrains.kotlin.android' version '2.0.21'
-}
-android {
-    namespace 'dev.qgenie.probe'
-    compileSdk 35
-    buildToolsVersion '34.0.0'
-    defaultConfig { minSdk 26; targetSdk 35 }
-    compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
-    }
-    kotlinOptions { jvmTarget = '17' }
-}
-"#;
 const SETTINGS: &str = r#"
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
 dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -190,12 +159,7 @@ rootProject.name = 'app'
 "#;
 
 fn java(work: &Path) -> Command {
-    let mut cmd = Command::new(root().join("jdk/bin/java.exe"));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
+    let mut cmd = crate::platform::background(root().join("jdk/bin").join(crate::platform::executable("java")));
     for key in [
         "JAVA_TOOL_OPTIONS",
         "JDK_JAVA_OPTIONS",
@@ -229,7 +193,7 @@ fn java(work: &Path) -> Command {
 #[cfg(test)]
 pub(crate) fn stop_fixture_daemon(kit:&Path){
     assert_eq!(kit,root());
-    let _=java(kit).arg("-cp").arg(kit.join("gradle/lib/gradle-launcher-8.9.jar"))
+    let _=java(kit).arg("-cp").arg(kit.join(launcher()))
         .args(["org.gradle.launcher.GradleMain","--stop"]).status();
     std::thread::sleep(Duration::from_secs(1));
 }
@@ -303,7 +267,7 @@ impl Build<'_> {
             }
         }
         cmd.arg("-cp")
-            .arg(root().join("gradle/lib/gradle-launcher-8.9.jar"))
+            .arg(root().join(launcher()))
             .args([
                 "org.gradle.launcher.GradleMain",
                 if self.work.starts_with(root().join("projects")) {"--daemon"} else {"--no-daemon"},
@@ -347,13 +311,14 @@ const FILES: [&str; 4] = [
     "src/main/AndroidManifest.xml",
     "src/main/java/MainActivity.kt",
 ];
-fn project(work: &Path, package: &str, label: &str, code: &str) -> Result<(), String> {
+fn project(work: &Path, package: &str, label: &str, code: &str, compose: bool) -> Result<(), String> {
     fs::create_dir_all(work.join("src/main/java")).map_err(io)?;
     fs::create_dir_all(work.join("tmp")).map_err(io)?;
-    let gradle = BUILD.replace("dev.qgenie.probe", package);
+    let gradle = catalog::gradle(package,compose)?;
+    let theme = catalog::theme()?;
     let manifest = format!(
         r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-<application android:label="{label}" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
+<application android:label="{label}" android:theme="@android:style/{theme}" android:allowBackup="false">
 <activity android:name=".MainActivity" android:exported="true">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 </activity></application></manifest>"#
@@ -373,7 +338,7 @@ fn probe(work: &Path, progress: &Progress) -> Result<(), String> {
         work,
         "dev.qgenie.probe",
         "Qgenie",
-        "class MainActivity : android.app.Activity()",
+        "class MainActivity : android.app.Activity()", false,
     )?;
     let build = Build {
         work,
@@ -415,7 +380,7 @@ impl Build<'_> {
         }
         let mut cmd = java(self.work);
         cmd.arg("-jar")
-            .arg(root().join("sdk/build-tools/34.0.0/lib/apksigner.jar"))
+            .arg(destination("build-tools").join("lib/apksigner.jar"))
             .arg("verify")
             .arg(&apk);
         if !self.execute(cmd, "APK 验签")? {
@@ -441,7 +406,7 @@ pub(crate) fn verify(progress: &Progress) -> Result<PathBuf, String> {
     let _ = fs::remove_dir_all(&dir);
     result?;
     check(&STOP)?;
-    fs::write(root().join("verified"), VERSION).map_err(io)?;
+    fs::write(root().join("verified"), &KIT.marker).map_err(io)?;
     Ok(root())
 }
 

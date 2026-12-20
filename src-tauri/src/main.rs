@@ -15,6 +15,9 @@ mod mcp;
 mod mcp_server;
 mod picker;
 mod paths;
+mod platform;
+mod instances;
+use instances::{Instances, check_avd_owner, wait_for_snapshot};
 mod downloads;
 mod plugin;
 mod plugin_agent;
@@ -45,7 +48,7 @@ pub(crate) fn emit_both<S: serde::Serialize + Clone>(app: &AppHandle, event: &st
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::net::TcpStream;
-use std::process::{Child, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -265,7 +268,7 @@ async fn set_title(app: AppHandle, state: State<'_, AppState>, name: String) -> 
     let info = {
         let g = state.sdk.lock().unwrap();
         g.as_ref()
-            .and_then(|sdk| avd::list_avds(sdk).ok())
+            .and_then(|sdk| Instances(sdk).list().ok())
             .and_then(|list| list.into_iter().find(|a| a.name == name))
     };
 
@@ -589,10 +592,7 @@ fn purge_instance_agent_data(state: &AppState, name: &str) {
 #[tauri::command]
 async fn create_avd(state: State<'_, AppState>, spec: avd::NewAvdSpec) -> Result<String, String> {
     let sdk = state.sdk.lock().unwrap().clone().ok_or("未找到 Android SDK")?;
-    let name = {
-        let _guard=downloads::android::AVD.lock().unwrap();
-        avd::create_avd(&sdk, &spec)?
-    };
+    let name=Instances(&sdk).create(&spec)?;
     // 兜底清掉旧版本遗留的同名会话/笔记，保证新建实例从空白历史开始
     purge_instance_agent_data(&state, &name);
     Ok(name)
@@ -601,10 +601,9 @@ async fn create_avd(state: State<'_, AppState>, spec: avd::NewAvdSpec) -> Result
 /// 改配置（分辨率 / 内存 / 磁盘 / CPU / GPU）。名称与系统镜像不可改。
 #[tauri::command]
 async fn update_avd(state: State<'_, AppState>, spec: avd::NewAvdSpec) -> Result<(), String> {
-    let _operation = avd::snapshots::Guard::take(&spec.name)?;
     let g = state.sdk.lock().unwrap();
     let sdk = g.as_ref().ok_or("未找到 Android SDK")?;
-    avd::update_avd(sdk, &spec)
+    Instances(sdk).update(&spec)
 }
 
 /// 删除本地实例或解绑远程实例（同时清空其 Agent 会话历史与内存状态）。
@@ -624,7 +623,7 @@ async fn delete_avd(state: State<'_, AppState>, name: String) -> Result<(), Stri
     {
         let g = state.sdk.lock().unwrap();
         let sdk = g.as_ref().ok_or("未找到 Android SDK")?;
-        avd::delete_avd(sdk, &name)?;
+        Instances(sdk).remove_local(&name)?;
     }
     purge_instance_agent_data(&state, &name);
     Ok(())
@@ -774,11 +773,7 @@ async fn device_screen_power(
     std::thread::spawn(move || {
         let mut cmd = crate::host::background(&adb);
         cmd.args(["-s", &serial, "shell", "input", "keyevent", key]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
+        crate::platform::configure(&mut cmd);
         let out = cmd.output().map_err(|e| format!("切换屏幕状态失败: {e}"))?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
@@ -1621,11 +1616,7 @@ fn skill_export_custom(dir: String) -> Result<String, String> {
 fn adb_cmd_no_win(adb: &str, args: &[&str]) -> Result<std::process::Output, String> {
     let mut c = crate::host::background(adb);
     c.args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut c);
     c.output().map_err(|e| format!("调用 adb 失败: {e}"))
 }
 
@@ -2623,7 +2614,7 @@ impl crate::runtime::DeviceSvc for PluginDevices {
 
     fn avd_list(&self) -> Result<serde_json::Value, String> {
         let sdk = avd::find_sdk()?;
-        let avds = avd::list_avds(&sdk)?;
+        let avds = Instances(&sdk).list()?;
         let devs = avd::list_devices(&sdk).unwrap_or_default();
         let list: Vec<serde_json::Value> = avds
             .into_iter()
@@ -2646,78 +2637,18 @@ impl crate::runtime::DeviceSvc for PluginDevices {
     }
 
     fn avd_start(&self, name: &str, cold: bool) -> Result<serde_json::Value, String> {
-        let _operation = avd::snapshots::Guard::take(name)?;
-        let sdk = avd::find_sdk()?;
-        {
-            let mut procs = self.procs.lock().map_err(|_| "实例进程表锁异常".to_string())?;
-            if let Some(c) = procs.get_mut(name) {
-                if let Ok(None) = c.try_wait() {
-                    return Err("该实例已经在运行".into());
-                }
-            }
-            procs.remove(name);
-        }
-        check_avd_owner(&sdk, name)?;
-        avd::refresh_index(&sdk, name)?;
-        let mut cmd = crate::host::background(&sdk.emulator);
-        cmd.args([
-            "-avd", name, "-no-window", "-no-audio", "-no-boot-anim",
-            "-gpu", &avd::gpu_arg(&sdk, name),
-        ]);
-        if let Some(dir) = avd::images::external_dir(&sdk, name)? {
-            cmd.arg("-sysdir").arg(dir);
-        }
-        if cold || !matches!(avd::snapshot_health(&sdk, name), avd::SnapshotHealth::Ok) {
-            cmd.arg("-no-snapshot-load");
-        }
-        if avd::selinux_permissive(&sdk, name) {
-            cmd.args(["-selinux", "permissive"]);
-        }
-        cmd.env("ANDROID_SDK_ROOT", &sdk.root)
-            .env("ANDROID_HOME", &sdk.root)
-            .env("ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL", "90")
-        .env("ANDROID_AVD_HOME", &sdk.avd_home)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let child = cmd.spawn().map_err(|e| format!("启动模拟器失败: {e}"))?;
-        if let Ok(mut procs) = self.procs.lock() {
-            procs.insert(name.to_string(), child);
-        }
-        Ok(serde_json::json!({ "ok": true, "note": if cold { "已冷启动" } else { "已启动" } }))
+        let sdk=avd::find_sdk()?;
+        let note=Instances(&sdk).start(&self.procs,name.into(),Some(cold))?;
+        Ok(serde_json::json!({"ok":true,"note":if note.is_empty(){"已启动"}else{&note}}))
     }
 
-    fn avd_stop(&self, name: &str) -> Result<serde_json::Value, String> {
-        let _operation = avd::snapshots::Guard::take(name)?;
-        let sdk = avd::find_sdk()?;
-        let serial = avd::list_devices(&sdk)?.into_iter()
-            .find(|d| d.avd == name && d.state == "device")
-            .map(|d| d.serial).ok_or("实例尚未上线，暂无法安全停止")?;
-        {
-            let s = &serial;
-            if let Ok(mut g) = self.streams.lock() {
-                if let Some(ss) = g.remove(s) {
-                    ss.stop.store(true, Ordering::Relaxed);
-                }
-            }
-            if avd::is_wireless_serial(s) {
-                avd::disconnect_remote(&sdk.adb, s);
-            } else if s.starts_with("emulator-") {
-                request_avd_stop(&sdk.adb, name, s)?;
-            }
+    fn avd_stop(&self, name:&str)->Result<serde_json::Value,String>{
+        let sdk=avd::find_sdk()?;
+        let serial=Instances(&sdk).stop(&self.procs,name.into(),None)?;
+        if let Ok(mut streams)=self.streams.lock(){
+            if let Some(s)=streams.remove(&serial){s.stop.store(true,Ordering::Relaxed);}
         }
-        if let Some(child) = self.procs.lock().unwrap().remove(name) {
-            let name = name.to_owned();
-            std::thread::spawn(move || {
-                let _hold = _operation;
-                wait_for_snapshot(vec![(name,child)], Some(&sdk));
-            });
-        }
-        Ok(serde_json::json!({ "ok": true }))
+        Ok(serde_json::json!({"ok":true}))
     }
 }
 
@@ -3919,7 +3850,7 @@ async fn avd_snapshots(
 async fn list_avds(state: State<'_, AppState>) -> Result<Vec<avd::AvdInfo>, String> {
     let g = state.sdk.lock().unwrap();
     let sdk = g.as_ref().ok_or("未找到 Android SDK")?;
-    avd::list_avds(sdk)
+    Instances(sdk).list()
 }
 
 /// 列设备。现在走内存快照（常驻 track-devices），只在线程就绪前兜底一次，仍用 async 稳妥。
@@ -3939,195 +3870,10 @@ async fn start_avd(
     name: String,
     cold: Option<bool>,
 ) -> Result<String, String> {
-    let mut note = String::new();
-
-    let _operation = avd::snapshots::Guard::take(&name)?;
-    /* 先确认它没在跑，再动快照。
-       顺序反过来的话，对一个正在运行的实例点启动会先把它的快照删掉，
-       然后才返回「该实例已经在运行」——快照白丢一次。 */
-    {
-        let mut procs = state.procs.lock().unwrap();
-        if let Some(c) = procs.get_mut(&name) {
-            if let Ok(None) = c.try_wait() {
-                return Err("该实例已经在运行".into());
-            }
-        }
-        procs.remove(&name);
-    }
-
-    let (emu, root, avd_home, gpu, permissive, cold_boot, snapshot_missing, image_dir) = {
-        let g = state.sdk.lock().unwrap();
-        let sdk = g.as_ref().ok_or("未找到 Android SDK")?;
-
-        check_avd_owner(sdk, &name)?;
-        avd::refresh_index(sdk, &name)?;
-        let image_dir = avd::images::external_dir(sdk, &name)?;
-        /* 启动前先看一眼快照：
-           - 写坏的就地丢掉并强制冷启动；
-           - 无快照（新建实例首次启动）或 config.ini 写了 fastboot.forceColdBoot=yes
-             同样会走完整冷启动（常见 30–60 秒，期间 adb 一直 offline），
-             必须把冷启动状态与说明传给前端，避免 22 秒时被自愈误判为卡死而强杀。 */
-        let mut cold_boot = cold.unwrap_or(false);
-        let mut snapshot_missing = false;
-        let health = avd::snapshot_health(sdk, &name);
-        cast_log::event("snapshot_check", serde_json::json!({"avd":name,"health":format!("{health:?}"),
-            "dirty":avd::snapshot_dir(sdk,&name).join("ram.img.dirty").exists()}));
-        match health {
-            avd::SnapshotHealth::Corrupt => {
-                avd::drop_snapshot(sdk, &name);
-                cold_boot = true;
-                note = "快照未通过完整性检查，已丢弃并改为冷启动".into();
-            }
-            avd::SnapshotHealth::Missing => {
-                cold_boot = true;
-                snapshot_missing = true;
-                if note.is_empty() {
-                    note = "首次冷启动（无快照，通常需 30–60 秒）".into();
-                }
-            }
-            avd::SnapshotHealth::Ok => {
-                if !cold_boot && avd::force_cold_boot(sdk, &name) {
-                    cold_boot = true;
-                    note = "配置变更后冷启动（通常需 30–60 秒）".into();
-                }
-            }
-        }
-        if cold_boot && note.is_empty() {
-            note = "冷启动".into();
-        }
-
-        // GPU 与 SELinux 都从这台 AVD 自己的配置里取。
-        // 以前这里写死 `-gpu host`，命令行参数会覆盖 config.ini，
-        // 导致「兼容性测试」预设选的 swiftshader 从未生效。
-        (
-            sdk.emulator.clone(),
-            sdk.root.clone(),
-            sdk.avd_home.clone(),
-            avd::gpu_arg(sdk, &name),
-            avd::selinux_permissive(sdk, &name),
-            cold_boot,
-            snapshot_missing,
-            image_dir,
-        )
-    };
-
-    let mut cmd = crate::host::background(&emu);
-    cmd.arg("-avd")
-        .arg(&name)
-        .arg("-no-window")
-        .arg("-no-audio")
-        .arg("-no-boot-anim")
-        .arg("-gpu")
-        .arg(&gpu);
-    if let Some(dir) = image_dir { cmd.arg("-sysdir").arg(dir); }
-    if cold_boot {
-        // 不加载 quick boot 快照，从 userdata 正常启动
-        cmd.arg("-no-snapshot-load");
-    }
-    if permissive {
-        cmd.arg("-selinux").arg("permissive");
-    }
-    /* 让模拟器自己走宿主机代理（仅 HTTP/HTTPS；emulator -http-proxy 不支持 socks）。
-       注意给的是宿主地址（127.0.0.1:7897），设备内部才需要换成 10.0.2.2。 */
-    if let Some((proxy, _)) = crate::host::active_proxy() {
-        let low = proxy.to_ascii_lowercase();
-        if low.starts_with("http://") || low.starts_with("https://") || !low.contains("://") {
-            let trimmed = proxy.trim_end_matches('/');
-            if !trimmed.is_empty() {
-                cmd.arg("-http-proxy").arg(trimmed);
-            }
-        }
-    }
-    /* 残留锁：强杀（taskkill）之后进程没了但锁还在，
-       emulator 会直接 FATAL 退出："Running multiple emulators with the same AVD"。
-       表现是"点启动没反应、设备一直 offline"，而且看不到任何错误。
-
-       但**不能盲清**：用户可能自己在别处起了一台，锁是活的。
-       那种情况下清锁会诱导双开（两个实例共用 userdata，会把数据写坏）。
-       所以先看锁里的 pid 还在不在：活着就明确拒绝，死了才清。 */
-    let avd_dir = std::path::Path::new(&avd_home).join(format!("{name}.avd"));
-    // 兜底：若实例首次启动（无快照且从未跑过初始化/预装），也补写待执行标记
-    if snapshot_missing && !avd_dir.join(preinstall::DONE_MARKER).exists() {
-        preinstall::mark_pending(&avd_dir);
-    }
-    if snapshot_missing && !avd_dir.join(preinstall::FIRST_BOOT_DONE_MARKER).exists() {
-        preinstall::mark_first_boot_pending(&avd_dir);
-    }
-    // 首次启动前若配置了语言/时区，直接通过模拟器启动参数在 init 阶段预置，
-    // 尽可能一次开机直接到位，减少二次重载框架概率。
-    if preinstall::is_first_boot_pending(&avd_dir) {
-        let fb = preinstall::effective_first_boot_opts(&avd_dir);
-        if fb.language != "keep" {
-            cmd.arg("-prop")
-                .arg(format!("persist.sys.locale={}", fb.language));
-        }
-        if fb.timezone != "keep" {
-            cmd.arg("-timezone").arg(&fb.timezone);
-        }
-    }
-    let pid_file = avd_dir.join("hardware-qemu.ini.lock").join("pid");
-    if let Ok(txt) = std::fs::read_to_string(&pid_file) {
-        if let Ok(pid) = txt.trim().parse::<u32>() {
-            if pid_alive(pid) {
-                return Err(format!(
-                    "这个实例已经在跑了（PID {pid}，不是本程序启动的）。先把它关掉再点启动"
-                ));
-            }
-        }
-    }
-    for lock in ["multiinstance.lock", "hardware-qemu.ini.lock"] {
-        let lp = avd_dir.join(lock);
-        if lp.is_dir() {
-            // hardware-qemu.ini.lock 是个目录（里面放 pid），不能按文件删
-            let _ = std::fs::remove_dir_all(&lp);
-        } else if lp.exists() {
-            let _ = std::fs::remove_file(&lp);
-        }
-    }
-
-    /* 日志落盘：以前是 Stdio::null()，模拟器一句 FATAL 就退出，
-       界面只看到"点了没反应"——排查时完全没线索（我自己就因此绕了一大圈）。
-       现在写到临时目录，起不来时把最后几行原样带出去。 */
-    let log_dir = crate::paths::logs();
-    let _ = std::fs::create_dir_all(&log_dir);
-    let log_path = log_dir.join(format!("emulator-{name}.log"));
-    let log_file = std::fs::File::create(&log_path).ok();
-    let mut cmd2 = cmd
-        .env("ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL", "90")
-        .env("ANDROID_AVD_HOME", &avd_home)
-        .env("ANDROID_HOME", &root)
-        .env("ANDROID_SDK_ROOT", &root);
-    match log_file {
-        Some(f) => {
-            let f2 = f.try_clone().ok();
-            cmd2 = cmd2.stdout(Stdio::from(f));
-            if let Some(f2) = f2 {
-                cmd2 = cmd2.stderr(Stdio::from(f2));
-            }
-        }
-        None => {
-            cmd2 = cmd2.stdout(Stdio::null()).stderr(Stdio::null());
-        }
-    }
-    let mut child = cmd2.spawn().map_err(|e| format!("启动失败: {e}"))?;
-
-    // 模拟器因为锁/配置问题会在一秒内就退出；给一点时间好把原因抓出来
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    if let Ok(Some(status)) = child.try_wait() {
-        let tail = tail_lines(&log_path, 6);
-        let _ = std::fs::remove_file(&log_path);
-        return Err(format!(
-            "模拟器启动后立刻退出了（{status}）{}",
-            if tail.is_empty() {
-                String::new()
-            } else {
-                format!("：\n{tail}")
-            }
-        ));
-    }
-
-    state.procs.lock().unwrap().insert(name, child);
-    Ok(note)
+    let sdk=state.sdk.lock().unwrap().clone().ok_or("未找到 Android SDK")?;
+    let processes=state.procs.clone();
+    tauri::async_runtime::spawn_blocking(move || Instances(&sdk).start(&processes,name,cold))
+        .await.map_err(|e|e.to_string())?
 }
 
 /// adb shell，拿 stdout 文本。
@@ -4212,54 +3958,6 @@ fn spawn_proxy_watch(adb: String) {
             last = Some(want);
         }
     });
-}
-
-fn check_avd_owner(sdk: &avd::SdkPaths, name: &str) -> Result<(), String> {
-    let path = std::path::Path::new(&sdk.avd_home).join(format!("{name}.avd")).join("hardware-qemu.ini.lock").join("pid");
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err("无法读取实例锁，请稍后重试".into()),
-    };
-    let pid = text.trim().parse::<u32>().map_err(|_| "实例锁尚未就绪，请稍后重试")?;
-    if pid_alive(pid) {
-        return Err(format!("实例正在运行或保存快照（PID {pid}），请稍后重试"));
-    }
-    Ok(())
-}
-
-// 模拟器自身有 90 秒保存窗口。普通退出超时只记录，不强杀仍在写盘的进程。
-fn wait_for_snapshot(mut children: Vec<(String, Child)>, sdk: Option<&avd::SdkPaths>) {
-    let started = std::time::Instant::now();
-    while !children.is_empty() {
-        children.retain_mut(|(name, child)| {
-            let result = match child.try_wait() {
-                Ok(None) if started.elapsed().as_secs() < 95 => return true,
-                Ok(None) => "still_running",
-                Ok(Some(status)) if status.success() => "exited",
-                Ok(Some(_)) => "abnormal_exit",
-                Err(_) => "unknown",
-            };
-            let health = sdk.map(|sdk| format!("{:?}", avd::snapshot_health(sdk, name)));
-            cast_log::event("snapshot_exit", serde_json::json!({
-                "avd":name, "result":result, "health":health, "wait_ms":started.elapsed().as_millis()
-            }));
-            false
-        });
-        if !children.is_empty() { std::thread::sleep(std::time::Duration::from_millis(200)); }
-    }
-}
-
-/// 这个 pid 还活着吗（Windows 上用 tasklist 查，避免引入额外依赖）。
-fn pid_alive(pid: u32) -> bool {
-    let Ok(out) = crate::host::background("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-    else {
-        return false;
-    };
-    // 没有匹配时输出的是提示文字，不是 CSV 行
-    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")[..])
 }
 
 /// 取文件末尾几行，用于把崩溃原因带回界面。
@@ -5165,11 +4863,7 @@ async fn kill_stuck(state: State<'_, AppState>, name: String) -> Result<(), Stri
     let _operation = avd::snapshots::Guard::take(&name)?;
     let child = state.procs.lock().unwrap().remove(&name);
     if let Some(c) = child {
-        let _ = crate::host::background("taskkill")
-            .args(["/PID", &c.id().to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
+        crate::platform::kill_tree(c.id());
     }
     if let Ok(g) = state.sdk.lock() {
         if let Some(sdk) = g.as_ref() {
@@ -5419,50 +5113,17 @@ fn stream_stats(state: State<'_, AppState>) -> serde_json::Value {
     serde_json::json!({ "fps": state.last_fps.load(Ordering::Relaxed) })
 }
 
-fn request_avd_stop(adb: &str, name: &str, serial: &str) -> Result<(), String> {
-    // 端口可能已被另一个实例复用，关机前再向模拟器确认一次。
-    let owner = adb_run_quiet(adb, serial, &["emu", "avd", "name"])?;
-    if !owner.status.success() || String::from_utf8_lossy(&owner.stdout).lines().next().map(str::trim) != Some(name) {
-        return Err("实例绑定已变化或设备尚未上线，暂无法安全停止".into());
-    }
-    let out = adb_run_quiet(adb, serial, &["emu", "kill"])?;
-    let accepted = out.status.success() && !out.stdout.starts_with(b"KO");
-    cast_log::event("snapshot_stop", serde_json::json!({"avd":name, "accepted":accepted}));
-    if !accepted { return Err("模拟器未接受关机请求，请稍后重试".into()); }
-    Ok(())
-}
-
 #[tauri::command]
 async fn stop_avd(
     state: State<'_, AppState>,
     name: String,
     serial: Option<String>,
 ) -> Result<(), String> {
-    let _operation = avd::snapshots::Guard::take(&name)?;
-    let sdk = state.sdk.lock().unwrap().clone().ok_or("未找到 Android SDK")?;
-    let remote = avd::find_remote(&name).map(|r| r.addr);
-    let target = name.clone();
-    let (sdk, serial) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
-        let s = match remote.as_ref().or(serial.as_ref()).filter(|s| !s.is_empty()) {
-            Some(s) => s.clone(),
-            None => avd::list_devices(&sdk)?.into_iter()
-                .find(|d| d.avd == target && d.state == "device" && d.kind == "emulator")
-                .map(|d| d.serial).ok_or("实例尚未上线，暂无法安全停止")?,
-        };
-        if remote.is_some() || avd::is_wireless_serial(&s) {
-            avd::disconnect_remote(&sdk.adb, &s);
-        } else if s.starts_with("emulator-") {
-            request_avd_stop(&sdk.adb, &target, &s)?;
-        }
-        Ok((sdk, s))
-    }).await.map_err(|e| e.to_string())??;
-    stop_session(&state, &serial);
-    if let Some(child) = state.procs.lock().unwrap().remove(&name) {
-        std::thread::spawn(move || {
-            let _hold = _operation;
-            wait_for_snapshot(vec![(name, child)], Some(&sdk));
-        });
-    }
+    let sdk=state.sdk.lock().unwrap().clone().ok_or("未找到 Android SDK")?;
+    let processes=state.procs.clone();
+    let serial=tauri::async_runtime::spawn_blocking(move||Instances(&sdk).stop(&processes,name,serial))
+        .await.map_err(|e|e.to_string())??;
+    stop_session(&state,&serial);
     Ok(())
 }
 
@@ -5837,11 +5498,7 @@ async fn debug_activity(state: State<'_, AppState>, serial: String) -> Result<St
     std::thread::spawn(move || {
         let mut c1 = crate::host::background(&adb);
         c1.args(["-s", &serial, "shell", "dumpsys activity activities"]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            c1.creation_flags(0x0800_0000);
-        }
+        crate::platform::configure(&mut c1);
         let out = c1.output().map_err(|e| format!("执行失败: {e}"))?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
@@ -5852,11 +5509,7 @@ async fn debug_activity(state: State<'_, AppState>, serial: String) -> Result<St
         }
         let mut c2 = crate::host::background(&adb);
         c2.args(["-s", &serial, "shell", "dumpsys window displays"]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            c2.creation_flags(0x0800_0000);
-        }
+        crate::platform::configure(&mut c2);
         if let Ok(wout) = c2.output() {
             let wtxt = String::from_utf8_lossy(&wout.stdout).replace('\r', "");
             if let Some(act) = parse_resumed_activity(&wtxt) {
@@ -5872,11 +5525,7 @@ async fn debug_activity(state: State<'_, AppState>, serial: String) -> Result<St
 fn adb_run_quiet(adb: &str, serial: &str, args: &[&str]) -> Result<std::process::Output, String> {
     let mut cmd = crate::host::background(adb);
     cmd.arg("-s").arg(serial).args(args);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
+    crate::platform::configure(&mut cmd);
     cmd.output().map_err(|e| format!("执行失败: {e}"))
 }
 
@@ -6752,11 +6401,7 @@ fn cleanup_children(app: &AppHandle) {
             if name.is_empty() || !targets.contains(&name) {
                 continue;
             }
-            let _ = crate::host::background(adb)
-                .args(["-s", &serial, "emu", "kill"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .output();
+            let _ = instances::request_avd_stop(adb, &name, &serial);
         }
     }
 

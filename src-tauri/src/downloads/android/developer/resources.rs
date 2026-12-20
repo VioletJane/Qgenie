@@ -3,22 +3,7 @@ use super::app::Sources;
 use std::{fs, path::Path};
 pub(crate) const DEPS: &str = "dependencies.json";
 pub(crate) const MARK: &str = "res/drawable/mark.xml";
-const LIBS: &[(&str,&str)] = &[
-    ("core","androidx.core:core-ktx:1.13.1"),
-    ("activity","androidx.activity:activity-ktx:1.10.0"),
-    ("lifecycle","androidx.lifecycle:lifecycle-runtime-ktx:2.8.3"),
-    ("coroutines","org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"),
-    ("okhttp","com.squareup.okhttp3:okhttp:4.12.0"),
-    ("lottie","com.airbnb.android:lottie:6.6.2"),
-    ("media3","androidx.media3:media3-exoplayer:1.5.1"),
-    ("camerax","androidx.camera:camera-camera2:1.4.1"),
-    ("room","androidx.room:room-runtime:2.6.1"),
-    ("datastore","androidx.datastore:datastore-preferences:1.1.1"),
-    ("navigation","androidx.navigation:navigation-compose:2.8.5"),
-    ("coil","io.coil-kt:coil-compose:2.7.0"),
-    ("serialization","org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3"),
-    ("workmanager","androidx.work:work-runtime-ktx:2.9.1"),
-];
+use super::catalog::libraries;
 
 pub fn valid(name:&str) -> bool {
     if matches!(name, DEPS|"app.json") { return true; }
@@ -36,22 +21,6 @@ pub fn path(name:&str) -> Result<String,String> {
         Ok(if matches!(name,DEPS|"app.json") {name.into()} else {format!("src/main/{name}")})
     } else if super::app::source_name(name) { Ok(format!("src/main/java/{name}")) }
     else { Err("无效工程路径".into()) }
-}
-fn libraries(body:&str) -> Result<String,String> {
-    let names: std::collections::BTreeSet<String> = serde_json::from_str(body)
-        .map_err(|_|"dependencies.json 需要别名数组，例如 [\"core\",\"coroutines\"]")?;
-    let mut lines = String::new();
-    for name in names {
-        let lib = LIBS.iter().find(|(key,_)|*key==name).ok_or("依赖别名不在受控目录中，不接受脚本或外部仓库")?.1;
-        lines.push_str(&format!("    implementation '{lib}'\n"));
-        match name.as_str(){
-            "room"=>lines.push_str("    ksp 'androidx.room:room-compiler:2.6.1'\n    implementation 'androidx.room:room-ktx:2.6.1'\n"),
-            "camerax"=>lines.push_str("    implementation 'androidx.camera:camera-lifecycle:1.4.1'\n    implementation 'androidx.camera:camera-view:1.4.1'\n"),
-            "media3"=>lines.push_str("    implementation 'androidx.media3:media3-ui:1.5.1'\n"),
-            _=>{}
-        }
-    }
-    Ok(lines)
 }
 pub fn check(name:&str,body:&str) -> Result<(),String> {
     if !valid(name) || body.len()>96*1024 || body.trim().is_empty() {return Err("请使用有效的资源路径，单份文本限 96 KiB".into());}
@@ -92,17 +61,10 @@ pub fn stage(work:&Path, files:&Sources)->Result<bool,String>{
         paths.push(name);
         if name==DEPS {
             let deps = libraries(body)?;
-            if !deps.is_empty() {
-                let path=work.join("build.gradle");
-                let mut script=fs::read_to_string(&path).map_err(super::io)?;
-                if deps.contains("navigation-compose")&&!script.contains("plugin.compose"){return Err("navigation 需要 Compose 工程".into());}
-                for (key,plugin,version) in [("room-compiler","com.google.devtools.ksp","2.0.21-1.0.28"),("kotlinx-serialization-json","org.jetbrains.kotlin.plugin.serialization","2.0.21")]{
-                    if deps.contains(key){script=script.replacen("plugins {",&format!("plugins {{\n    id '{plugin}' version '{version}'"),1);}
-                }
-                fs::write(&path,script).map_err(super::io)?;
-                use std::io::Write;
-                let mut gradle = fs::OpenOptions::new().append(true).open(work.join("build.gradle")).map_err(super::io)?;
-                writeln!(gradle,"\ndependencies {{\n{deps}}}").map_err(super::io)?;
+            if !deps.lines.is_empty() {
+                let path = work.join("build.gradle");
+                let script = fs::read_to_string(&path).map_err(super::io)?;
+                fs::write(path, deps.apply(script)?).map_err(super::io)?;
                 online=true;
             }
         }
@@ -115,7 +77,7 @@ fn pinned_plugins_and_compatibility(){
     let dir=std::env::temp_dir().join(crate::store::new_turn_id());
     fs::create_dir(&dir).unwrap();
     let gradle=dir.join("build.gradle");
-    fs::write(&gradle,super::BUILD).unwrap();
+    fs::write(&gradle,super::catalog::gradle("dev.qgenie.probe",false).unwrap()).unwrap();
     let files=Sources::from([(DEPS.into(),r#"["room","serialization","okhttp","media3","camerax"]"#.into())]);
     assert!(stage(&dir,&files).unwrap());
     let script=fs::read_to_string(&gradle).unwrap();
@@ -129,6 +91,6 @@ fn bounded_resource_inputs() {
     assert!(check(MARK,"<vector><path/></vector>").is_ok());
     for xml in ["<vector>","<vector/><vector/>","<!DOCTYPE vector><vector/>","<shape/>"] {assert!(check(MARK,xml).is_err());}
     for bad in ["res/values/icon.xml","res/layout/../secret.xml","res/drawable/aux.xml","src/main/AndroidManifest.xml","build.gradle"] {assert!(!valid(bad));}
-    assert!(libraries(r#"["core","coroutines"]"#).unwrap().contains("1.13.1"));
+    assert!(libraries(r#"["core","coroutines"]"#).unwrap().lines.contains("1.13.1"));
     assert!(libraries(r#"["xx:unknown:1"]"#).is_err());
 }

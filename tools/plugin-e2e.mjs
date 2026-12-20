@@ -57,11 +57,15 @@ fs.writeFileSync(path.join(history,'current.jsonl'),[
   {t:'turn_end',v:1,at:3,turn:'T',finished:'done',reply:'已完成',total_ms:1,steps:1}
 ].map(v=>JSON.stringify(v)).join('\n')+'\n');
 
+const bench=argv.includes('--bench');
+const started=performance.now();
 const child = spawn(EXE, [], {
+  windowsHide:true,
   cwd: path.dirname(EXE),
   env: {
     ...process.env,
     QGENIE_HOME: TMP,
+    WEBVIEW2_USER_DATA_FOLDER: path.join(TMP,'webview'),
     QGENIE_SESSIONS_DIR: sessions,
     // 插件运行时就是当前这个 node：不依赖用户在 PATH 里装没装
     QGENIE_NODE: process.execPath,
@@ -73,8 +77,8 @@ let appExit = null;
 child.on('exit', (code) => { appExit = code; });
 
 function stopApp() {
-  try {
-    execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+  if (appExit === null) try {
+    execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide:true });
   } catch (e) { /* 已经退了 */ }
   try { fs.closeSync(out); } catch (e) {}
 }
@@ -99,7 +103,7 @@ async function waitForPage(timeoutMs = 25000) {
         /^https?:\/\/tauri\.localhost\/(?:index\.html)?(?:[?#].*)?$/.test(t.url));
       if (page) return page;
     } catch (e) { /* 还没起来 */ }
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, bench?25:250));
   }
   throw new Error('等不到 WebView 的调试端口；看日志：' + logFile);
 }
@@ -238,6 +242,25 @@ async function cycle(cdp, i) {
       if (!ipc) await new Promise((r) => setTimeout(r, 100));
     }
     if (!ipc) throw new Error('页面里没有可用的 IPC 通道');
+    if(bench){
+      const ready=Math.round(performance.now()-started);
+      await new Promise(r=>setTimeout(r,2500));
+      const sample=execFileSync('pwsh.exe',['-NoProfile','-Command',[
+        '$ids=@('+child.pid+')',
+        '$all=Get-CimInstance Win32_Process',
+        // Windows retains the old parent PID even after that PID has been recycled.
+        '$born=@{};foreach($proc in $all){$born[$proc.ProcessId]=$proc.CreationDate}',
+        'for($i=0;$i -lt 4;$i++){$ids+=@($all|Where-Object {$_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids -and $_.CreationDate -ge $born[$_.ParentProcessId]}|Select-Object -ExpandProperty ProcessId)}',
+        '$p=Get-Process -Id $ids -ErrorAction SilentlyContinue',
+        '$cpu=($p|Measure-Object CPU -Sum).Sum',
+        '$mem=($p|Measure-Object WorkingSet64 -Sum).Sum',
+        'Start-Sleep -Seconds 3',
+        '$delta=((Get-Process -Id $p.Id -ErrorAction SilentlyContinue|Measure-Object CPU -Sum).Sum-$cpu)',
+        'ConvertTo-Json -Compress @{names=@($p.ProcessName);count=$p.Count;rssMB=[Math]::Round($mem/1MB,1);cpuMs=[Math]::Round(1000*$delta)}'
+      ].join(';')],{windowsHide:true,encoding:'utf8'});
+      console.log('BENCH '+JSON.stringify({ready,...JSON.parse(sample)}));
+      cleanup(0);
+    }
     console.log('IPC 通道已就绪');
     // Local ctl credentials must never grant the desktop's entire RPC surface.
     const endpointPath=path.join(TMP,'data','config','ctl.json');

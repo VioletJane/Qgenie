@@ -118,11 +118,11 @@ pub fn set_storage_dir(kind: String, path: Option<String>) -> Result<PathBuf, St
                 return Err("请选择有效的本地目录".into());
             }
             if kind == "sdk"
-                && (!p.join("platform-tools/adb.exe").is_file()
-                    || !p.join("emulator/emulator.exe").is_file())
+                && (!p.join("platform-tools").join(crate::platform::executable("adb")).is_file()
+                    || !p.join("emulator").join(crate::platform::executable("emulator")).is_file())
             {
                 return Err(
-                    "SDK 目录需包含 platform-tools/adb.exe 和 emulator/emulator.exe".into(),
+                    "SDK 目录需包含 platform-tools 下的 adb 和 emulator 下的模拟器程序".into(),
                 );
             }
             Some(p.strip_prefix(root()).unwrap_or(&p).to_owned())

@@ -63,7 +63,7 @@ pub(crate) fn deliver(dir:&Path,pkg:&str,id:&str,dest:&Path,mode:&str,password:&
         let mut zip=zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let mut files=files;
         files.insert("gradle.properties".into(),b"android.useAndroidX=true\n".to_vec());
-        files.insert("README.md".into(),b"JDK 17 / Gradle 8.9 / Android SDK 35 / Build Tools 34.0.0\n\nSet ANDROID_HOME. Run gradle assembleDebug or gradle assembleRelease. Release output is unsigned. Keys are not included.\n".to_vec());
+        files.insert("README.md".into(),format!("JDK {} / Gradle {} / Android SDK {} / Build Tools {}\n\nSet ANDROID_HOME. Run gradle assembleDebug or gradle assembleRelease. Release output is unsigned. Keys are not included.\n", KIT.java,KIT.gradle,KIT.api,KIT.tools).into_bytes());
         for (key,data) in files{
             zip.start_file(key,zip::write::SimpleFileOptions::default()).map_err(|e|e.to_string())?;
             zip.write_all(&data).map_err(io)?;
@@ -107,7 +107,7 @@ pub(crate) fn deliver(dir:&Path,pkg:&str,id:&str,dest:&Path,mode:&str,password:&
     }
     fs::write(&temp,&secret).map_err(io)?;
     let apk=work.join("signed.apk");
-    let jar=root().join("sdk/build-tools/34.0.0/lib/apksigner.jar");
+    let jar=destination("build-tools").join("lib/apksigner.jar");
     let mut cmd=java(work);
     cmd.arg("-jar").arg(&jar).args(["sign","--ks"]).arg(&temp).args(["--ks-key-alias","release","--ks-pass","env:QG_PASS","--key-pass","env:QG_PASS","--out"]).arg(&apk).arg(work.join("build/outputs/apk/release/app-release-unsigned.apk")).env("QG_PASS",password).stdin(std::process::Stdio::null());
     if !build.execute(cmd,"签名")?{return Err("签名失败，请检查密钥和密码".into())}
