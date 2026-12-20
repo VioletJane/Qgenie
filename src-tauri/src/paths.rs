@@ -6,8 +6,16 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+#[cfg(all(feature="server",not(feature="desktop")))]
+pub(crate) fn init_with_home(home: PathBuf) -> Result<(), String> {
+    if !home.is_absolute() { return Err("服务目录必须为绝对路径".into()); }
+    ROOT.set(home).map_err(|_| "服务目录已初始化")?;
+    init()
+}
+
 pub fn root() -> &'static Path {
-    static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(|| {
         if cfg!(test) {
             return std::env::temp_dir().join(format!("qgenie-tests-{}", std::process::id()));

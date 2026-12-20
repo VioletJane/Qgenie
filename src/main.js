@@ -5164,7 +5164,18 @@ function markStreamReady(link) {
     }
   }, 30000);
 }
+function pauseWebVideo(link) {
+  if (!IS_WEB_MODE || !document.hidden || prefs().pauseOnMinimize === false) return false;
+  if (link.webPaused) return true;
+  link.webPaused = true;
+  clearTimeout(link.firstTimer);
+  clearTimeout(link.stableTimer);
+  stopScPoll();
+  return true;
+}
+
 function openVideoChannel(link) {
+  if (pauseWebVideo(link)) return;
   link.firstFrame = false;
   const wait = isRemoteInst(link.name) || link.serial.includes(':') ? 12000 : 8000;
   link.firstTimer = setTimeout(() => {
@@ -6223,12 +6234,12 @@ function showQuit(names) {
 
   // 兜底巡检：同时查「流是否存活」与「窗口是否最小化」（防事件通道异常）
   setInterval(async () => {
-    try {
+    if (!IS_WEB_MODE) try {
       const min = await invoke('window_is_minimized');
       if (typeof min === 'boolean') onWindowMinimizedChange(min);
     } catch (e) { /* ignore */ }
     const link = liveStage();
-    if (!link) return;
+    if (!link || link.webPaused) return;
     try {
       const ok = await invoke('stream_alive', streamArgs(link));
       if (liveStage() === link && ok === false) onScLost('后端报告流已停止');
@@ -13930,6 +13941,15 @@ function pushActToSurfaces(payload) {
 document.addEventListener('visibilitychange', () => {
   const hide = document.hidden;
   if (hide) resetFeedback(); else syncPreviewOwner();
+  const link = IS_WEB_MODE && liveStage();
+  if (link && link.mode === 'stream' && !link.retryTimer) {
+    if (hide) pauseWebVideo(link);
+    else if (link.webPaused) {
+      link.webPaused = false;
+      link.cycle.until = performance.now() + 60000;
+      openVideoChannel(link);
+    }
+  }
   const ov = $('surfOverlay');
   if (ov && !ov.hidden) ov.style.display = hide ? 'none' : '';
   const sov = $('surfStageOverlay');

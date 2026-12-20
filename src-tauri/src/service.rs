@@ -55,19 +55,15 @@ static STOP: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
 extern "C" fn stop(_:libc::c_int) { STOP.store(true,Ordering::Relaxed); }
 
-pub fn server() -> Result<(),String> {
+pub fn server(token: Option<String>) -> Result<(),String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|s|s=="--help" || s=="-h") { println!("{HELP}"); return Ok(()); }
     let opts = parse(args)?;
     let slots = configured()?;
-    // Read environment before starting workers. Service credentials never go to child programs.
-    let token = std::env::var("QGENIE_WEB_TOKEN").ok();
-    std::env::remove_var("QGENIE_WEB_TOKEN");
     let home = opts.home.clone().or_else(|| std::env::var_os("QGENIE_HOME").map(PathBuf::from))
         .or_else(|| std::env::var_os("XDG_DATA_HOME").map(|p|PathBuf::from(p).join("qgenie")))
         .or_else(|| std::env::var_os("HOME").map(|p|PathBuf::from(p).join(".local/share/qgenie")))
         .filter(|p| p.is_absolute()).ok_or("请使用 --home 指定独立的数据目录")?;
-    std::env::set_var("QGENIE_HOME",&home);
     #[cfg(unix)]
     {
         rustls::crypto::ring::default_provider().install_default().map_err(|_|"TLS 初始化失败")?;
@@ -81,8 +77,7 @@ pub fn server() -> Result<(),String> {
             }
         }
     }
-    let mut cfg = config(webui::load_config(), &opts, token)?;
-    paths::init()?;
+    paths::init_with_home(home)?;
     let mut open = std::fs::OpenOptions::new();
     open.create(true).truncate(false).write(true);
     #[cfg(windows)]
@@ -100,6 +95,7 @@ pub fn server() -> Result<(),String> {
             return Err("该数据目录已由其他服务使用".into());
         }
     }
+    let mut cfg = config(webui::load_config(), &opts, token)?;
     if cfg.token.is_empty() {
         cfg.token = format!("{}{}",webui::generate_token(),webui::generate_token());
         let mut saved = webui::load_config();

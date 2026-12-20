@@ -140,6 +140,11 @@ pub fn node_exe() -> String {
         }
     }
     for p in node_candidates() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if !p.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0) { continue; }
+        }
         if p.is_file() {
             return p.to_string_lossy().to_string();
         }
@@ -152,6 +157,16 @@ pub fn node_exe() -> String {
 pub fn node_candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     out.push(crate::paths::runtime().join("node").join(executable("node")));
+    #[cfg(target_os="linux")]
+    {
+        if let Some(path) = std::env::var_os("PATH") {
+            out.extend(std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join("node")));
+        }
+        for bin in ["/usr/local/bin/node", "/usr/bin/node", "/bin/node"] {
+            let p = PathBuf::from(bin);
+            if !out.contains(&p) { out.push(p); }
+        }
+    }
     #[cfg(windows)]
     {
         for env in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {

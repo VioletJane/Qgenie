@@ -28,7 +28,21 @@ try {
     await new Promise(r=>setTimeout(r,100));
   assert.ok(logs.includes('Qgenie WebUI listening'),logs);
   assert.ok(!logs.includes(token));
-  assert.equal((await fetch(url)).status,200);
+  for (const file of ['/','/style.css','/main.js','/logo.png','/favicon.ico']) {
+    const raw=await fetch(url+file,{headers:{'accept-encoding':'identity'}});
+    assert.equal(raw.status,200);
+    const body=Buffer.from(await raw.arrayBuffer());
+    if(file==='/logo.png') assert.equal(raw.headers.get('content-type'),'image/png');
+    const gzip=await fetch(url+file,{headers:{'accept-encoding':'gzip'}});
+    assert.deepEqual(Buffer.from(await gzip.arrayBuffer()),body);
+    if(!file.match(/png|ico/)) {
+      assert.equal(gzip.headers.get('content-encoding'),'gzip');
+      console.log(file,body.length,'->',gzip.headers.get('content-length'));
+    }
+    const tag=raw.headers.get('etag');
+    assert.ok(tag);
+    assert.equal((await fetch(url+file,{headers:{'if-none-match':tag}})).status,304);
+  }
   assert.equal((await rpc('env_info')).status,401);
   const login=await fetch(url+'/api/auth/login',{method:'POST',body:JSON.stringify({token})});
   assert.equal(login.status,200);
@@ -45,6 +59,9 @@ try {
   assert.equal((await rpc('ctl_status',headers)).status,403);
   assert.ok(!existsSync(join(dir,'data','webview')));
   assert.ok(!existsSync(join(dir,'data','config','webui.json')));
+  assert.equal((await (await rpc('stream_ws_info',headers)).json()).ok,false);
+  await fetch(url+'/api/auth/logout',{method:'POST',headers});
+  assert.equal((await rpc('env_info',headers)).status,401);
   child.stdin.end();
   assert.equal((await done)[0],0);
   console.log('WebUI auth, runtime state, desktop boundaries, ephemeral token and clean stop OK');

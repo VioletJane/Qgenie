@@ -208,9 +208,48 @@ fn space(path: &Path, needed: u64) -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(not(windows))]
-fn space(_: &Path, _: u64) -> Result<(), String> {
+#[cfg(unix)]
+fn space(path: &Path, needed: u64) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| "无效下载路径")?;
+    let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // statvfs initializes the structure on success. Use available, not reserved blocks.
+    if unsafe { libc::statvfs(name.as_ptr(), info.as_mut_ptr()) } != 0 {
+        return Err(io(std::io::Error::last_os_error()));
+    }
+    let fs = unsafe { info.assume_init() };
+    let free = (fs.f_bavail as u64).saturating_mul(fs.f_frsize as u64);
+    if needed > free {
+        return Err(format!("空间不足，还需 {} MiB", (needed-free).div_ceil(1<<20)));
+    }
     Ok(())
+}
+
+#[cfg(unix)]
+fn lock_cache(dir: &Path) -> Result<File, String> {
+    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+    let f = File::options().write(true).create(true).truncate(false)
+        .custom_flags(libc::O_NOFOLLOW).open(dir.join("task.lock")).map_err(io)?;
+    // Closing the descriptor releases the lock on every return path.
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(format!("无法独占下载缓存：{}", std::io::Error::last_os_error()));
+    }
+    Ok(f)
+}
+
+#[cfg(all(test,unix))]
+#[test]
+fn cache_disk_and_lock() {
+    let dir = std::env::temp_dir().join(crate::store::new_turn_id());
+    fs::create_dir(&dir).unwrap();
+    space(&dir, 1).unwrap();
+    assert!(space(&dir,u64::MAX).is_err());
+    let lock = lock_cache(&dir).unwrap();
+    assert!(lock_cache(&dir).is_err());
+    drop(lock);
+    drop(lock_cache(&dir).unwrap());
+    fs::remove_file(dir.join("task.lock")).unwrap();
+    fs::remove_dir(dir).unwrap();
 }
 
 fn header_total(headers: &Path, offset: u64) -> Option<u64> {
@@ -531,6 +570,8 @@ fn run(p: &Package, dir: &Path, stop: &AtomicU8, progress: &Progress) -> Result<
             .open(dir.join("task.lock"))
             .map_err(|e| format!("下载缓存不可写或正被占用：{e}"))?
     };
+    #[cfg(unix)]
+    let _lock = lock_cache(dir)?;
     let result = prepare(p, dir, stop, progress);
     if result.is_err() && stop.load(Ordering::SeqCst) == CANCEL {
         if let Err(e) = fs::remove_file(dir.join("download.part")) {

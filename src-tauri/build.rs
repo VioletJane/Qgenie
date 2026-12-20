@@ -1,4 +1,20 @@
 fn main() {
+    use flate2::{write::GzEncoder, Compression};
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    for file in ["index.html", "main.js", "style.css", "logo.png", "favicon.ico"] {
+        let path = if file == "favicon.ico" { "icons/icon.ico".into() } else { format!("../src/{file}") };
+        println!("cargo:rerun-if-changed={path}");
+        let bytes = std::fs::read(path).unwrap();
+        let hash: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        std::fs::write(out.join(format!("{file}.etag")), format!("W/\"{hash}\"")).unwrap();
+        if !file.ends_with(".png") && !file.ends_with(".ico") {
+            let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+            gzip.write_all(&bytes).unwrap();
+            std::fs::write(out.join(format!("{file}.gz")), gzip.finish().unwrap()).unwrap();
+        }
+    }
     #[cfg(feature = "desktop")]
     {
         let mut attrs = tauri_build::Attributes::new();

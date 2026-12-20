@@ -2724,6 +2724,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "dom_query 0.28.0",
+ "flate2",
  "getrandom 0.3.4",
  "hyper-util",
  "image",

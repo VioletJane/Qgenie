@@ -3924,9 +3924,15 @@ fn online_serials(adb: &str) -> Vec<String> {
 ///
 /// 为什么需要：设备只在**开机**时设一次代理。用户中途开关代理，设备是不知道的——
 /// 表现就是"软件里开了代理、调试信息也显示走了代理，但设备里的浏览器还是上不去"。
+fn local_emulator(serial: &str) -> bool {
+    serial.strip_prefix("emulator-").is_some_and(|port| {
+        !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|n| n>0)
+    })
+}
+
 fn sync_device_proxy(adb: &str, serial: &str) -> String {
     // 10.0.2.2 只存在于本地 QEMU 模拟器里；绝不能写到远程云手机或真机上，否则会弄断对方网络
-    if !serial.starts_with("emulator-") {
+    if !local_emulator(serial) {
         return "远程设备跳过宿主代理同步".to_string();
     }
     let want = crate::host::active_proxy().and_then(|(p, _)| crate::host::device_proxy_addr(&p));
@@ -4204,93 +4210,12 @@ fn autostart_set(enabled: bool) -> Result<bool, String> {
     }
 }
 
-/* ================= 系统代理透传 =================
-   模拟器里的应用要走宿主正在用的代理（公司网、本地 clash 之类），
-   做法是把宿主系统代理写进设备的 global http_proxy。
-   注意：设备里的 127.0.0.1 是它自己，宿主的回环必须写成 10.0.2.2。 */
-
-#[cfg(windows)]
-fn reg_query_value(key: &str, name: &str) -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = crate::host::background("reg")
-        .args(["query", key, "/v", name])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    text.lines()
-        .find(|l| l.contains(name))
-        .map(|l| l.split_whitespace().skip(2).collect::<Vec<_>>().join(" "))
-}
-
-/// 读宿主系统代理（IE/系统设置里那个）。
-/// ProxyServer 可能是 "127.0.0.1:7890"，也可能是 "http=...;https=..."，这里统一取一个 host:port。
 #[cfg_attr(feature="desktop", tauri::command)]
 fn system_proxy() -> serde_json::Value {
-    #[cfg(windows)]
-    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-    #[cfg(windows)]
-    {
-        let enabled = reg_query_value(key, "ProxyEnable")
-            .map(|v| v.trim() == "0x1")
-            .unwrap_or(false);
-        let server = reg_query_value(key, "ProxyServer").unwrap_or_default();
-        let mut endpoint = server.clone();
-        if server.contains('=') {
-            // 分协议写法，优先 http=，没有就取第一个能用的
-            let mut picked = String::new();
-            for part in server.split(';') {
-                if let Some((k, v)) = part.split_once('=') {
-                    if picked.is_empty() || k.eq_ignore_ascii_case("http") {
-                        picked = v.to_string();
-                    }
-                }
-            }
-            endpoint = picked;
-        }
-        let device = if enabled { proxy_for_device(&endpoint) } else { String::new() };
-        let endpoint = if enabled { endpoint } else { String::new() };
-        return serde_json::json!({
-            "enabled": enabled,
-            "server": server,
-            "endpoint": endpoint,
-            "device": device,
-        });
-    }
-    #[cfg(not(windows))]
-    {
-        serde_json::json!({ "enabled": false, "server": "", "endpoint": "", "device": "" })
-    }
-}
-
-/// 宿主回环换成模拟器看得见的 10.0.2.2
-fn proxy_for_device(endpoint: &str) -> String {
-    let e = endpoint.trim();
-    if e.is_empty() {
-        return String::new();
-    }
-    let (host, port) = match e.rsplit_once(':') {
-        Some((h, p)) => (h, p),
-        None => (e, ""),
-    };
-    let h = host
-        .trim()
-        .trim_start_matches("http://")
-        .trim_start_matches("https://");
-    let host = if h.eq_ignore_ascii_case("localhost") || h == "127.0.0.1" || h == "::1" {
-        "10.0.2.2"
-    } else {
-        h
-    };
-    if port.is_empty() {
-        host.to_string()
-    } else {
-        format!("{host}:{port}")
-    }
+    let sys = host::system_proxy();
+    let endpoint = sys.as_ref().map(|(url, _)| host::mask_proxy_url(url)).unwrap_or_default();
+    let device = sys.as_ref().and_then(|(url, _)| host::device_proxy_addr(url)).unwrap_or_default();
+    serde_json::json!({"enabled":sys.is_some(),"server":endpoint,"endpoint":endpoint,"device":device})
 }
 
 /// 开/关设备的全局代理。开着但系统没代理时直接报错，别静默什么都不做。
@@ -4300,6 +4225,7 @@ async fn device_proxy_set(
     serial: String,
     enable: bool,
 ) -> Result<String, String> {
+    if !local_emulator(&serial) { return Err("仅本地模拟器支持同步代理".into()); }
     let adb = {
         let g = state.sdk.lock().unwrap();
         let sdk = g.as_ref().ok_or("未找到 Android SDK")?;
@@ -4308,11 +4234,8 @@ async fn device_proxy_set(
     // 返回值是「设备侧最终生效的代理地址」，开着的时候给前端回显用
     let mut applied = String::new();
     let cmd = if enable {
-        let sys = system_proxy();
-        let dev = sys.get("device").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        if dev.is_empty() {
-            return Err("系统没有开启代理，先在 Windows 设置里配好再打开这个开关".into());
-        }
+        let dev = host::active_proxy().and_then(|(url, _)| host::device_proxy_addr(&url))
+            .ok_or("当前没有可同步的 HTTP 代理，请检查网络设置")?;
         applied = dev.clone();
         format!("settings put global http_proxy {dev}")
     } else {
@@ -6205,6 +6128,7 @@ fn settle_home(
     serial: String,
     avd: Option<String>,
 ) -> Result<(), String> {
+    if !local_emulator(&serial) { return Ok(()); }
     let sdk = {
         let g = state.sdk.lock().unwrap();
         g.clone().ok_or("未找到 Android SDK")?
@@ -6240,17 +6164,7 @@ fn settle_home(
         }
         let Some(_) = booted_at else { return };
 
-        /* 设备内的系统代理。用 10.0.2.2（模拟器给宿主 loopback 的别名），
-           因为设备里的 127.0.0.1 是设备自己。
-           没有代理时显式清成 :0，免得沿用上一次残留的设置，让人以为"网不通"。 */
-        match crate::host::active_proxy().and_then(|(p, _)| crate::host::device_proxy_addr(&p)) {
-            Some(addr) => {
-                sh(&adb, &serial, &format!("settings put global http_proxy {addr}"));
-            }
-            None => {
-                let _ = sh(&adb, &serial, "settings put global http_proxy :0");
-            }
-        }
+        let _ = sync_device_proxy(&adb, &serial);
 
         // 解析实例名与 AVD 目录，供首次启动系统设置与预装 APK 使用
         let avd_name = avd
@@ -6846,7 +6760,7 @@ pub(crate) fn dispatch_web_rpc(
         "stream_alive" => to_val(stream_alive(
             st, arg_req(&args, "serial", "")?, arg_req(&args, "streamId", "stream_id")?,
         )),
-        "stream_ws_info" => Ok(stream_ws_info()),
+        "stream_ws_info" => Err("WebUI 请使用当前服务的推流通道".into()),
         "stream_opts_get" => Ok(stream_opts_get()),
         "stream_opts_set" => stream_opts_set(
             arg_req(&args, "maxSize", "max_size")?,
@@ -7744,37 +7658,15 @@ mod install_error_tests {
 
 #[cfg(test)]
 mod proxy_tests {
-    use super::proxy_for_device;
-
     #[test]
-    fn 宿主回环要换成模拟器网关() {
-        // 模拟器里的 127.0.0.1 是它自己，宿主的代理必须走 10.0.2.2
-        assert_eq!(proxy_for_device("127.0.0.1:7897"), "10.0.2.2:7897");
-        assert_eq!(proxy_for_device("localhost:7890"), "10.0.2.2:7890");
-        assert_eq!(proxy_for_device("::1:8080"), "10.0.2.2:8080");
-    }
-
-    #[test]
-    fn 局域网代理原样保留() {
-        assert_eq!(proxy_for_device("192.168.1.5:1080"), "192.168.1.5:1080");
-    }
-
-    #[test]
-    fn 没端口也能用() {
-        assert_eq!(proxy_for_device("127.0.0.1"), "10.0.2.2");
-        assert_eq!(proxy_for_device("10.0.0.2"), "10.0.0.2");
-    }
-
-    #[test]
-    fn 带协议头要剥掉() {
-        assert_eq!(proxy_for_device("http://127.0.0.1:7897"), "10.0.2.2:7897");
-        assert_eq!(proxy_for_device("https://127.0.0.1:7897"), "10.0.2.2:7897");
-    }
-
-    #[test]
-    fn 空串不出错() {
-        assert_eq!(proxy_for_device(""), "");
-        assert_eq!(proxy_for_device("   "), "");
+    fn only_local_avds_receive_proxy_settings() {
+        assert!(super::local_emulator("emulator-5554"));
+        for id in ["127.0.0.1:15555", "usb-id", "emulator-0", "emulator-host:5555", ""] {
+            assert!(!super::local_emulator(id));
+            assert!(super::sync_device_proxy("unused",id).contains("跳过"));
+        }
+        assert_eq!(crate::host::device_proxy_addr("::1:8080").as_deref(),Some("10.0.2.2:8080"));
+        assert!(crate::host::device_proxy_addr("127.0.0.1").is_none());
     }
 }
 

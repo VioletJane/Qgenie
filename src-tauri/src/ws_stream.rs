@@ -12,7 +12,9 @@
 use base64::Engine;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
+#[cfg(feature="desktop")]
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
@@ -121,38 +123,24 @@ pub fn bus() -> &'static StreamBus {
     BUS.get_or_init(StreamBus::start)
 }
 
-fn gen_token() -> String {
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id() as u128;
-    let addr = (&BUS as *const _ as usize) as u128;
-    let seed = t ^ (pid << 40) ^ (addr << 13);
-    let digest = sha1(&seed.to_le_bytes());
-    let mut s = String::with_capacity(32);
-    for b in &digest[..16] {
-        use std::fmt::Write as _;
-        let _ = write!(&mut s, "{b:02x}");
-    }
-    s
-}
-
 impl StreamBus {
-    fn start() -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .expect("无法在 127.0.0.1 绑定本地推流 WebSocket 端口");
-        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
-        let token = gen_token();
-        eprintln!("[ws_stream] listening on 127.0.0.1:{port}");
-
+    #[cfg(feature="desktop")]
+    fn listener() -> (u16, String) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("无法绑定本地推流端口");
+        let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(stream) = conn else { continue };
+            for stream in listener.incoming().flatten() {
                 std::thread::spawn(move || handle_client(stream));
             }
         });
+        (port, crate::webui::generate_token())
+    }
 
+    fn start() -> Self {
+        #[cfg(feature="desktop")]
+        let (port,token) = Self::listener();
+        #[cfg(not(feature="desktop"))]
+        let (port,token) = (0,String::new());
         StreamBus {
             port,
             token,
@@ -340,18 +328,20 @@ fn handle_client(mut stream: TcpStream) {
         return;
     }
 
-    serve_upgraded_stream(stream, serial);
+    serve_upgraded_stream(stream, serial, || true);
 }
 
 /// 接管一条已完成 RFC 6455 握手的 WebSocket 连接，向对端实时推送指定 serial 的 H.264/Opus 帧。
 /// 桌面本地 ws_stream 与远程 WebUI 的 `/ws/stream` 共用同一条推流总线，零重复编码。
-pub fn serve_upgraded_stream(mut stream: TcpStream, serial: String) {
+pub fn serve_upgraded_stream(mut stream: TcpStream, serial: String, mut active: impl FnMut() -> bool) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let b = bus();
 
+    let (sub_id, sub, replay) = b.subscribe(&serial);
     // 读端放后台消费客户端 Close/Pong 帧，避免对端关连接或发控制帧堵满接收缓冲
     if let Ok(mut reader) = stream.try_clone() {
+        let wake = sub.clone();
         let _ = reader.set_read_timeout(None);
         std::thread::spawn(move || {
             let mut buf = [0u8; 256];
@@ -367,19 +357,20 @@ pub fn serve_upgraded_stream(mut stream: TcpStream, serial: String) {
                     }
                 }
             }
+            wake.close();
         });
     }
 
-    let (sub_id, sub, replay) = b.subscribe(&serial);
     for f in replay {
         if write_ws_binary(&mut stream, &f).is_err() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
             b.unsubscribe(&serial, sub_id);
             return;
         }
     }
 
     loop {
-        if sub.closed.load(Ordering::Relaxed) {
+        if sub.closed.load(Ordering::Relaxed) || !active() {
             break;
         }
         match sub.recv_timeout(Duration::from_secs(15)) {
@@ -399,6 +390,7 @@ pub fn serve_upgraded_stream(mut stream: TcpStream, serial: String) {
             }
         }
     }
+    let _ = stream.shutdown(std::net::Shutdown::Both);
     b.unsubscribe(&serial, sub_id);
 }
 

@@ -9,7 +9,7 @@
 //!   - 音视频二进制流：`GET /ws/stream?serial=...`（直接复用 `ws_stream::serve_upgraded_stream`）
 //!   - 插件沙箱资源：`GET /plugins/<id>/<rel>`（复用 `plugin::serve` + `PLUGIN_CSP`）
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -19,10 +19,38 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::bridge::AppHandle;
 
-const INDEX_HTML: &str = include_str!("../../src/index.html");
-const STYLE_CSS: &str = include_str!("../../src/style.css");
-const MAIN_JS: &str = include_str!("../../src/main.js");
-const FAVICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
+fn accepts_gzip(value: &str) -> bool {
+    value.split(',').any(|item| {
+        let mut parts = item.split(';').map(str::trim);
+        parts.next().is_some_and(|e| e.eq_ignore_ascii_case("gzip"))
+            && parts.all(|p| p.strip_prefix("q=").and_then(|s| s.parse::<f32>().ok()).is_some_and(|q| q > 0. && q <= 1.))
+    })
+}
+
+fn static_asset(path: &str, gzip: bool) -> Option<(&'static str, &'static str, &'static [u8], bool)> {
+    macro_rules! asset {
+        ($name:literal, $mime:literal, $plain:expr, $compressed:expr) => {{
+            let tag = include_str!(concat!(env!("OUT_DIR"), "/", $name, ".etag"));
+            let compressed: Option<&[u8]> = $compressed;
+            match compressed.filter(|_| gzip) {
+                Some(body) => ($mime, tag, body, true),
+                None => ($mime, tag, $plain as &[u8], false),
+            }
+        }};
+        ($name:literal, $mime:literal) => {
+            asset!($name, $mime, include_bytes!(concat!("../../src/", $name)),
+                Some(include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".gz"))))
+        };
+    }
+    Some(match path {
+        "/" | "/index.html" => asset!("index.html","text/html; charset=utf-8"),
+        "/main.js" => asset!("main.js","application/javascript; charset=utf-8"),
+        "/style.css" => asset!("style.css","text/css; charset=utf-8"),
+        "/logo.png" => asset!("logo.png","image/png",include_bytes!("../../src/logo.png"),None),
+        "/favicon.ico" => asset!("favicon.ico","image/x-icon",include_bytes!("../icons/icon.ico"),None),
+        _ => return None,
+    })
+}
 
 const COOKIE_NAME: &str = "qgenie_sid";
 const MAX_RPC_BODY: usize = 8 * 1024 * 1024;
@@ -334,9 +362,36 @@ struct ServerRuntime {
     error: String,
     stop_flag: Option<Arc<AtomicBool>>,
     bound_addr: Option<SocketAddr>,
-    sessions: HashSet<String>,
+    sessions: HashMap<String, Instant>,
     /// 每来源 IP 最近失败登录时间戳，防暴力穷举
     fail_logins: HashMap<String, Vec<Instant>>,
+}
+
+const SESSION_TTL: Duration = Duration::from_secs(30 * 86400);
+const MAX_SESSIONS: usize = 128;
+const MAX_FAILURE_SOURCES: usize = 1024;
+
+impl ServerRuntime {
+    fn prune(&mut self, now: Instant) {
+        self.sessions.retain(|_, issued| now.duration_since(*issued) < SESSION_TTL);
+        self.fail_logins.retain(|_, attempts| {
+            attempts.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+            !attempts.is_empty()
+        });
+    }
+
+    fn issue(&mut self, sid: String, now: Instant) {
+        if self.sessions.len() >= MAX_SESSIONS {
+            if let Some(old) = self.sessions.iter().min_by_key(|(_, t)| **t).map(|(s, _)| s.clone()) {
+                self.sessions.remove(&old);
+            }
+        }
+        self.sessions.insert(sid, now);
+    }
+
+    fn valid_session(&self, sid: &str) -> bool {
+        self.sessions.get(sid).is_some_and(|t| t.elapsed() < SESSION_TTL)
+    }
 }
 
 impl Default for ServerRuntime {
@@ -347,7 +402,7 @@ impl Default for ServerRuntime {
             error: String::new(),
             stop_flag: None,
             bound_addr: None,
-            sessions: HashSet::new(),
+            sessions: HashMap::new(),
             fail_logins: HashMap::new(),
         }
     }
@@ -374,6 +429,7 @@ fn stop_locked(g: &mut ServerRuntime) {
     }
     g.running = false;
     g.sessions.clear();
+    g.fail_logins.clear();
     close_all_event_clients();
 }
 
@@ -467,7 +523,16 @@ pub fn apply_config(app: AppHandle, mut cfg: WebUiConfig, persist: bool) -> Resu
             }
             let app_c = app.clone();
             let stop_c = stop.clone();
-            std::thread::spawn(move || handle_http_conn(app_c, stream, stop_c));
+            let Some(permit) = Connection::take() else {
+                let mut stream = stream;
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+                let _ = write_http_resp(&mut stream,"503 Service Unavailable","text/plain",&[],b"Busy",false);
+                continue;
+            };
+            let _ = std::thread::Builder::new().spawn(move || {
+                let _permit = permit;
+                handle_http_conn(app_c, stream, stop_c);
+            });
         }
         eprintln!("[webui] listener stopped");
     });
@@ -751,21 +816,21 @@ fn is_authenticated(req: &HttpReq) -> bool {
         return true;
     }
     if let Some(sid) = extract_cookie(&req.headers, COOKIE_NAME) {
-        if g.sessions.contains(&sid) {
+        if g.valid_session(&sid) {
             return true;
         }
     }
     if let Some(auth) = req.headers.get("authorization") {
         if let Some(tok) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
             let t = tok.trim();
-            if ct_eq(t, &g.cfg.token) || g.sessions.contains(t) {
+            if ct_eq(t, &g.cfg.token) || g.valid_session(t) {
                 return true;
             }
         }
     }
     if let Some(qtok) = req.query.get("token").or_else(|| req.query.get("sid")) {
         let t = qtok.trim();
-        if ct_eq(t, &g.cfg.token) || g.sessions.contains(t) {
+        if ct_eq(t, &g.cfg.token) || g.valid_session(t) {
             return true;
         }
     }
@@ -784,11 +849,12 @@ fn write_http_resp(
     let mut head = format!(
         "HTTP/1.1 {status}\r\n\
          Content-Type: {content_type}\r\n\
-         Content-Length: {}\r\n\
          Connection: {conn}\r\n\
-         X-Content-Type-Options: nosniff\r\n",
-        body.len()
+         X-Content-Type-Options: nosniff\r\n"
     );
+    if !status.starts_with("304 ") {
+        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
     for (k, v) in extra_headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -869,6 +935,46 @@ fn sandbox_embeds_only_local_images() {
     assert_eq!(String::from_utf8(bytes).unwrap(),String::from_utf8_lossy(html).replace("assets/a.png","data:image/png;base64,AQID"));
 }
 
+static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+struct Connection;
+impl Connection {
+    fn take() -> Option<Self> {
+        let permit = Self;
+        if CONNECTIONS.fetch_add(1, Ordering::Relaxed) < 64 {
+            Some(permit)
+        } else {
+            None // Drop rolls back the count.
+        }
+    }
+}
+impl Drop for Connection {
+    fn drop(&mut self) { CONNECTIONS.fetch_sub(1,Ordering::Relaxed); }
+}
+
+#[test]
+fn web_limits_and_asset_negotiation() {
+    let permits: Vec<_> = (0..64).map(|_| Connection::take().unwrap()).collect();
+    assert!(Connection::take().is_none());
+    drop(permits);
+    assert!(Connection::take().is_some());
+    let mut rt = ServerRuntime::default();
+    let now = Instant::now();
+    for n in 0..=MAX_SESSIONS { rt.issue(n.to_string(), now+Duration::from_secs(n as u64)); }
+    assert_eq!(rt.sessions.len(), MAX_SESSIONS);
+    assert!(!rt.sessions.contains_key("0"));
+    rt.fail_logins.insert("local".into(),vec![now]);
+    rt.prune(now + SESSION_TTL + Duration::from_secs(129));
+    assert!(rt.sessions.is_empty() && rt.fail_logins.is_empty());
+    assert!(!accepts_gzip("gzip;q=0, br"));
+    assert!(accepts_gzip("br, gzip;q=0.5"));
+    for path in ["/", "/style.css", "/main.js"] {
+        let (_,tag,raw,_) = static_asset(path,false).unwrap();
+        let (_,t,gz,encoded) = static_asset(path,true).unwrap();
+        assert!(encoded && t==tag && gz.len()<raw.len());
+    }
+    assert_eq!(static_asset("/logo.png",true).unwrap().0,"image/png");
+}
+
 fn handle_http_conn(app: AppHandle, stream: TcpStream, stop: Arc<AtomicBool>) {
     let peer_ip = stream
         .peer_addr()
@@ -918,13 +1024,20 @@ fn handle_http_conn(app: AppHandle, stream: TcpStream, stop: Arc<AtomicBool>) {
                 return;
             }
             let raw_stream = reader.into_inner();
+            let mut checked = Instant::now();
+            let active = || {
+                if stop.load(Ordering::Relaxed) { return false; }
+                if checked.elapsed() < Duration::from_secs(15) { return true; }
+                checked = Instant::now();
+                is_authenticated(&req)
+            };
             if req.path == "/ws/stream" {
                 let serial = req.query.get("serial").cloned().unwrap_or_default();
                 if !serial.is_empty() {
-                    crate::ws_stream::serve_upgraded_stream(raw_stream, serial);
+                    crate::ws_stream::serve_upgraded_stream(raw_stream, serial, active);
                 }
             } else {
-                serve_event_ws(raw_stream, stop);
+                serve_event_ws(raw_stream, active);
             }
             return;
         }
@@ -1086,51 +1199,19 @@ fn dispatch_http_req(
 
     // 1) 静态页面（无需鉴权；页面内会先检 /api/auth/status 再放行交互）
     if req.method == "GET" {
+        let gzip = req.headers.get("accept-encoding").is_some_and(|s| accepts_gzip(s));
+        if let Some((mime, tag, data, encoded)) = static_asset(&req.path, gzip) {
+            let mut headers = vec![("Cache-Control","no-cache".into()), ("ETag",tag.into()), ("Vary","Accept-Encoding".into())];
+            if encoded { headers.push(("Content-Encoding","gzip".into())); }
+            let cached = req.headers.get("if-none-match")
+                .is_some_and(|s| s.split(',').any(|v| v.trim() == tag || v.trim() == "*"));
+            return if cached {
+                write_http_resp(writer,"304 Not Modified",mime,&headers,&[],keep_alive)
+            } else {
+                write_http_resp(writer,"200 OK",mime,&headers,data,keep_alive)
+            }.is_ok();
+        }
         match req.path.as_str() {
-            "/" | "/index.html" => {
-                return write_http_resp(
-                    writer,
-                    "200 OK",
-                    "text/html; charset=utf-8",
-                    &cache_no,
-                    INDEX_HTML.as_bytes(),
-                    keep_alive,
-                )
-                .is_ok();
-            }
-            "/style.css" => {
-                return write_http_resp(
-                    writer,
-                    "200 OK",
-                    "text/css; charset=utf-8",
-                    &cache_no,
-                    STYLE_CSS.as_bytes(),
-                    keep_alive,
-                )
-                .is_ok();
-            }
-            "/main.js" => {
-                return write_http_resp(
-                    writer,
-                    "200 OK",
-                    "application/javascript; charset=utf-8",
-                    &cache_no,
-                    MAIN_JS.as_bytes(),
-                    keep_alive,
-                )
-                .is_ok();
-            }
-            "/favicon.ico" => {
-                return write_http_resp(
-                    writer,
-                    "200 OK",
-                    "image/x-icon",
-                    &[("Cache-Control", "public, max-age=86400".to_string())],
-                    FAVICON_ICO,
-                    keep_alive,
-                )
-                .is_ok();
-            }
             "/api/auth/status" => {
                 let authed = is_authenticated(req);
                 let g = rt().lock().unwrap();
@@ -1171,10 +1252,10 @@ fn dispatch_http_req(
         let mut g = rt().lock().unwrap();
         let expected_tok = g.cfg.token.clone();
         let now = Instant::now();
-        let window = Duration::from_secs(60);
-        let rec = g.fail_logins.entry(peer_ip.to_string()).or_default();
-        rec.retain(|t| now.duration_since(*t) < window);
-        if rec.len() >= 10 {
+        g.prune(now);
+        if g.fail_logins.get(peer_ip).is_some_and(|a| a.len() >= 10)
+            || (g.fail_logins.len() >= MAX_FAILURE_SOURCES && !g.fail_logins.contains_key(peer_ip))
+        {
             drop(g);
             return write_json(
                 writer,
@@ -1187,7 +1268,7 @@ fn dispatch_http_req(
         }
         let ok = expected_tok.is_empty() || ct_eq(supplied, &expected_tok);
         if !ok {
-            rec.push(now);
+            g.fail_logins.entry(peer_ip.to_string()).or_default().push(now);
             drop(g);
             return write_json(
                 writer,
@@ -1198,9 +1279,9 @@ fn dispatch_http_req(
             )
             .is_ok();
         }
-        rec.clear();
+        g.fail_logins.remove(peer_ip);
         let sid = generate_sid();
-        g.sessions.insert(sid.clone());
+        g.issue(sid.clone(), now);
         drop(g);
 
         let cookie = format!("{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000");
@@ -1268,7 +1349,6 @@ fn dispatch_http_req(
                     embed_images(&data, |path| crate::plugin::serve(&format!("{base}/{path}")).ok())
                 } else { data };
                 let extra = vec![
-                    ("X-Content-Type-Options", "nosniff".to_string()),
                     ("Content-Security-Policy", crate::PLUGIN_CSP.to_string()),
                     ("Cache-Control", "no-store".to_string()),
                 ];
@@ -1369,7 +1449,7 @@ fn dispatch_http_req(
     .is_ok()
 }
 
-fn serve_event_ws(mut stream: TcpStream, stop: Arc<AtomicBool>) {
+fn serve_event_ws(mut stream: TcpStream, mut active: impl FnMut() -> bool) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
@@ -1405,7 +1485,7 @@ fn serve_event_ws(mut stream: TcpStream, stop: Arc<AtomicBool>) {
     }
 
     loop {
-        if stop.load(Ordering::Relaxed) || sub.closed.load(Ordering::Relaxed) {
+        if !active() || sub.closed.load(Ordering::Relaxed) {
             break;
         }
         match sub.recv_timeout(Duration::from_secs(15)) {
@@ -1415,7 +1495,7 @@ fn serve_event_ws(mut stream: TcpStream, stop: Arc<AtomicBool>) {
                 }
             }
             None => {
-                if stop.load(Ordering::Relaxed) || sub.closed.load(Ordering::Relaxed) {
+                if !active() || sub.closed.load(Ordering::Relaxed) {
                     break;
                 }
                 if stream.write_all(&[0x89, 0x00]).is_err() {
@@ -1425,6 +1505,7 @@ fn serve_event_ws(mut stream: TcpStream, stop: Arc<AtomicBool>) {
         }
     }
 
+    let _ = stream.shutdown(std::net::Shutdown::Both);
     if let Ok(mut g) = hub.subs.lock() {
         g.retain(|(sid, _)| *sid != id);
     }

@@ -26,6 +26,8 @@ path = "src/bin/server.rs"
 required-features = ["server"]
 
 [build-dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+sha2 = "0.11"
 tauri-build = { optional = true, version = "2", features = [] }
 
 [dependencies]

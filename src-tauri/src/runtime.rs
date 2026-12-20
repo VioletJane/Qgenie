@@ -312,7 +312,7 @@ fn spawn_hint(exe: &str, tried: &[PathBuf]) -> String {
         /* 第一行必须自成一句完整的话：列表上只显示第一行（detail 要展开），
            写成"三个办法如下："会让人点开之前完全不知道该怎么办。 */
         return format!(
-            "这台机器上没有找到 Node：装一个、把 node.exe 放到 Qgenie 目录下的 runtime\\node\\、或设环境变量 QGENIE_NODE 指向它（改完重启 Qgenie）。\n\
+            "这台机器上没有找到 Node：装一个、把 Node 放到 runtime/node/、或设环境变量 QGENIE_NODE 指向它（改完重启 Qgenie）。\n\
              找过这些位置：{list}"
         );
     }
@@ -2276,7 +2276,26 @@ fn pid_memory_bytes(pid: u32) -> u64 {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os="linux")]
+fn pid_memory_bytes(pid: u32) -> u64 {
+    static PAGE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let size = PAGE.get_or_init(|| {
+        // The page size is constant for the running kernel.
+        u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(0)
+    });
+    std::fs::read_to_string(format!("/proc/{pid}/statm")).ok()
+        .and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .unwrap_or(0).saturating_mul(*size)
+}
+
+#[cfg(all(test,target_os="linux"))]
+#[test]
+fn running_process_has_rss() {
+    assert!(pid_memory_bytes(std::process::id()) > 0);
+    assert_eq!(pid_memory_bytes(0), 0);
+}
+
+#[cfg(not(any(windows,target_os="linux")))]
 fn pid_memory_bytes(_pid: u32) -> u64 {
     0
 }
@@ -3455,7 +3474,7 @@ mod node_tests {
     #[test]
     fn 候选里包含内置node位置() {
         let list = node_candidates();
-        let has_bundled = list.iter().any(|p| p.ends_with("node.exe")
+        let has_bundled = list.iter().any(|p| p.ends_with(crate::platform::executable("node"))
             && p.parent().map(|d| d.file_name() == Some(std::ffi::OsStr::new("node"))).unwrap_or(false));
         assert!(has_bundled, "缺少 <程序目录>/node/node.exe：{list:?}");
     }

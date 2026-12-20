@@ -21,13 +21,14 @@ const path = require('node:path');
         close(){ this.readyState=3; this.onclose?.(); }
       };
     });
-    let expired = false;
+    let expired = false, minimized = 0;
     const addr='127.0.0.1:15555';
     await page.route('**/*',route=>{
       const file = new URL(route.request().url()).pathname;
       if (file==='/api/auth/status') return route.fulfill({json:{needAuth:true,authenticated:!expired}});
       if (file.startsWith('/api/invoke/')) {
         const cmd=file.split('/').pop();
+        if(cmd==="window_is_minimized") minimized++;
         const data={
           env_info:{ok:true,standalone:true,redroidSlots:[1]},
           list_avds:[{kind:'remote',name:'Android',addr,width:720,height:1280,api:31}],
@@ -52,6 +53,22 @@ const path = require('node:path');
     await page.evaluate(()=>webEventWs.close());
     await page.click('#webOffline');
     await page.waitForFunction(()=>webEventWs?.readyState===1 && $('webOffline').hidden);
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      stageLink={name:'Android',serial:'127.0.0.1:15555',avd:'Android',mode:'stream',streamId:30,cycle:{used:0},firstFrame:true};
+      scMode=true;selected='Android';running.Android=stageLink.serial;stageLink.avd=currentKey();
+      streamWs=new WebSocket();
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.ok(await page.evaluate(()=>stageLink.webPaused && !streamWs && !!webEventWs));
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value:false});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.ok(await page.evaluate(()=>!stageLink.webPaused && !!streamWs));
+    await page.evaluate(()=>{clearStreamTimers(stageLink);stopScPoll();scMode=false;stageLink=null;delete running.Android});
+    await page.waitForTimeout(1600);
+    assert.equal(minimized,0);
     expired=true;
     await page.evaluate(()=>webEventWs.close());
     await page.click('#webOffline');
