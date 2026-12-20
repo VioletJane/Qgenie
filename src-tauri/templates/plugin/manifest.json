@@ -1,0 +1,21 @@
+{
+  "manifest_version": 2,
+  "id": "__ID__",
+  "name": "__NAME__",
+  "version": "0.1.0",
+  "author": "你的名字",
+  "description": "改掉 id 和目录名，然后开始写",
+  "runtime": { "entry": "index.mjs" },
+  "surfaces": { "panel": { "entry": "ui.html" } },
+  "capabilities": [{ "id": "avd.read", "why": "读实例列表，用来演示通道能通" }],
+  "config": {
+    "greeting": { "type": "string", "default": "你好", "max_len": 40 }
+  },
+  "tools": [
+    {
+      "name": "__TOOL__",
+      "description": "示例工具：用一句话汇报当前有几个实例。换成你要做的事就行",
+      "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  ]
+}

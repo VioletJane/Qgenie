@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>迷你 ADB 终端</title>
+<style>
+*{box-sizing:border-box}
+body{--bg:#131922;--fg:#e1e9f4;--dim:#9eafc4;--line:#2c394b;--accent:#72dec9;--bad:#ff998d;color-scheme:dark;margin:0;height:100vh;display:grid;grid-template-rows:auto 1fr auto;background:var(--bg);color:var(--fg);font:12px "Microsoft YaHei UI",sans-serif}
+body.light{--bg:#f8fafc;--fg:#1e293b;--dim:#54657b;--line:#d9e1eb;--accent:#007869;--bad:#be3628;color-scheme:light}
+header,footer{display:flex;align-items:center;gap:6px;padding:5px 9px}
+header{border-bottom:1px solid var(--line);color:var(--dim)}
+button,select,input{color:inherit;background:transparent;font:inherit;border:0;border-radius:5px;padding:4px;min-width:0}
+button,select{cursor:pointer}button:hover,select:hover{background:var(--line);color:var(--fg)}
+button:disabled,select:disabled{opacity:.45;cursor:default}
+select{width:58px}option{color:var(--fg);background:var(--bg)}
+#device{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status,#star[aria-pressed=true],b{color:var(--accent)}
+#status.bad,.bad{color:var(--bad)}
+main{overflow:auto;padding:6px 11px;scrollbar-width:thin}
+pre,input,b{font:12px/1.55 Consolas,"Microsoft YaHei UI",monospace}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;user-select:text}
+#title{color:var(--dim)}#msg{color:var(--bad)}
+footer{border-top:1px solid var(--line)}footer:focus-within{border-color:var(--accent)}
+input{flex:1;outline:none}input::placeholder{color:var(--dim)}
+#star{font-size:18px;line-height:18px;color:var(--dim)}
+#run{background:var(--accent);color:var(--bg);font-weight:600;padding:5px 12px}
+@media(max-width:380px){header,footer{gap:2px;padding:4px}#status{font-size:10px}select{width:51px}b{font-size:0}b:after{content:'$';font-size:14px}}
+</style>
+<header>
+  <span id="device">未连接</span><span id="status" role="status"></span>
+  <select id="history" aria-label="命令历史"><option>历史</option></select>
+  <select id="favorites" aria-label="收藏的命令"><option>收藏</option></select>
+  <button id="clear" title="清空本设备的历史和输出，保留收藏">清空</button>
+</header>
+<main><pre id="msg" role="alert"></pre><pre id="title"></pre><pre id="out"></pre></main>
+<footer>
+  <b>shell $</b>
+  <input autocomplete="off" id="cmd" maxlength="2000" spellcheck="false" aria-label="设备 Shell 命令" placeholder="输入命令，回车执行" disabled>
+  <button type="button" id="star" title="收藏或取消收藏当前命令" aria-label="收藏命令">☆</button>
+  <button id="run" disabled>执行</button>
+</footer>
+<script>
+const $=id=>document.getElementById(id), input=$('cmd');
+const pending=new Map(), drafts=new Map();
+let seq=0, target=null, state={}, stars=[], cursor=-1, saved='', refresh, starring=false;
+function call(method,args={},stageBound=false){
+  const id=++seq;
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('请求超时，请先核对执行结果'));},40000);
+    pending.set(id,d=>{clearTimeout(timer);d.ok?resolve(d.data):reject(Error(d.error));});
+    parent.postMessage({__qgenie:1,type:'call',method,args,id,stageBound},'*');
+  });
+}
+window.addEventListener('message',e=>{
+  const d=e.data;
+  if(e.source!==parent || d?.__qgenie!==1)return;
+  if(d.type==='reply'){pending.get(d.id)?.(d);pending.delete(d.id);}
+  if(d.type==='stage'){
+    document.body.classList.toggle('light',d.data.theme==='light');
+    const {avd,serial}=d.data;
+    const key=JSON.stringify([avd,serial]);
+    if(target?.key===key)return;
+    if(target)drafts.set(target.key,input.value);
+    target={avd,serial,key};
+    input.value=drafts.get(key)||'';
+    cursor=-1;
+    $('device').textContent=serial?avd+' · '+serial:'未连接设备';
+    $('device').title=$('device').textContent;
+    clearTimeout(refresh);
+    state={loading:!!serial};
+    render();
+    if(serial)request('state');
+  }
+});
+function menu(id,label,items){
+  const el=$(id);
+  el.replaceChildren(new Option(label,''),...items.map(c=>new Option(c,c)));
+  el.disabled=!items.length || !target?.serial;
+}
+function controls(){
+  const cmd=input.value.trim(), liked=stars.includes(cmd);
+  input.disabled=!target?.serial;
+  $('run').disabled=input.disabled || !cmd || !!state.busy || !!state.loading;
+  $('star').disabled=input.disabled || !cmd || starring;
+  $('star').textContent=liked?'★':'☆';
+  $('star').setAttribute('aria-pressed',String(liked));
+  $('clear').disabled=!!state.busy || !state.history?.length;
+}
+function render(){
+  const {busy,last,history=[]}=state;
+  $('msg').textContent='';
+  $('status').textContent=busy?'执行中…':last?(last.code===null?'未完成':'退出 '+last.code)+' · '+last.ms+' ms':'';
+  $('status').classList.toggle('bad',!!last && !busy && last.code!==0);
+  $('title').textContent=last?'$ '+last.cmd:target?.serial?'直接输入设备命令，无需 adb shell 前缀。':'请选择一台在线设备。';
+  $('out').textContent=last?.text || (target?.serial?'例如 wm size   ·   ↑ ↓ 浏览历史   ·   ☆ 收藏命令':'');
+  document.querySelector('main').scrollTop=0;
+  menu('history','历史',history);
+  menu('favorites','收藏',stars);
+  controls();
+  if(target?.serial)call('dock.result',{...target,title:$('title').textContent,text:last?.text||''}).catch(()=>{});
+}
+function error(e){$('msg').textContent=e.message;document.querySelector('main').scrollTop=0;}
+async function request(action,cmd){
+  const owner=target;
+  try{
+    const next=await call('terminal.'+action,{...owner,cmd},true);
+    if(owner!==target)return;
+    state=next;
+    render();
+    // 收起后又打开，之前的命令可能尚未返回。
+    if(state.busy)refresh=setTimeout(()=>request('state'),800);
+  }catch(e){
+    if(owner!==target)return;
+    state.loading=false;
+    state.busy=false;
+    render();
+    error(e);
+  }
+}
+for(const id of ['history','favorites'])$(id).onchange=e=>{
+  input.value=e.target.value;
+  e.target.selectedIndex=0;
+  cursor=-1;controls();input.focus();
+};
+input.oninput=()=>{cursor=-1;controls();};
+input.onpaste=e=>{
+  if(/[\r\n]/.test(e.clipboardData.getData('text').trim())){
+    e.preventDefault();error(Error('每次请粘贴一行命令'));
+  }
+};
+input.onkeydown=e=>{
+  if(e.isComposing || e.keyCode===229)return;
+  const h=state.history||[];
+  if(e.key==='Enter'){e.preventDefault();if(!e.repeat)$('run').click();return;}
+  if(!h.length || !['ArrowUp','ArrowDown'].includes(e.key))return;
+  e.preventDefault();
+  if(cursor<0)saved=input.value;
+  cursor=Math.min(h.length-1,Math.max(-1,cursor+(e.key==='ArrowUp'?1:-1)));
+  input.value=cursor<0?saved:h[cursor];controls();
+};
+$('run').onclick=()=>{
+  if($('run').disabled)return;
+  const cmd=input.value.trim();
+  cursor=-1;
+  state={...state,busy:true,last:null};
+  render();input.focus();
+  request('run',cmd);
+};
+$('clear').onclick=()=>{cursor=-1;input.value='';state.busy=true;controls();request('clear');};
+$('star').onclick=async()=>{
+  starring=true;controls();
+  try{stars=await call('terminal.star',{cmd:input.value});menu('favorites','收藏',stars);}
+  catch(e){error(e);}
+  finally{starring=false;controls();}
+};
+call('terminal.favorites').then(list=>{stars=list;menu('favorites','收藏',stars);controls();}).catch(error);
+</script></html>

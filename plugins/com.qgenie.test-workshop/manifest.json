@@ -1,0 +1,336 @@
+{
+  "manifest_version": 2,
+  "id": "com.qgenie.test-workshop",
+  "name": "测试工坊",
+  "version": "0.7.0",
+  "author": "Qgenie",
+  "description": "记录测试与缺陷，追踪修复、版本回归和现场证据。",
+  "runtime": {
+    "entry": "index.mjs"
+  },
+  "surfaces": {
+    "settings": {
+      "entry": "ui.html",
+      "title": "测试工坊"
+    },
+    "panel": {
+      "entry": "ui.html"
+    }
+  },
+  "agent": {
+    "description": "在实例上测试 Android 应用、复现和评估缺陷、跟踪修复、回归验证与导出报告。",
+    "skills": [
+      "SKILL.md",
+      "checks.md",
+      "repair.md"
+    ],
+    "context": false
+  },
+  "capabilities": [
+    {
+      "id": "device.read",
+      "why": "核对测试实例、前台应用，并在明确启用取证后按需保存截图"
+    },
+    {
+      "id": "fs.write",
+      "why": "仅在请求导出测试报告时写入授权目录"
+    }
+  ],
+  "tools": [
+    {
+      "name": "test_open",
+      "description": "按任务列出测试，创建、恢复或回归。resume 返回完整编号索引，regress 用旧 run 创建独立复测。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "create",
+              "resume",
+              "regress"
+            ]
+          },
+          "device": {
+            "type": "string",
+            "description": "当前实例名或 serial，多设备必须指定"
+          },
+          "run": {
+            "type": "string",
+            "description": "测试编号"
+          },
+          "package": {
+            "type": "string",
+            "description": "目标 Android 包名"
+          },
+          "app": {
+            "type": "string",
+            "description": "应用名称"
+          },
+          "version": {
+            "type": "string",
+            "description": "实测版本，未知可省略"
+          },
+          "scope": {
+            "type": "string",
+            "description": "测试范围"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "only": {
+            "type": "string",
+            "enum": [
+              "all",
+              "upgrade",
+              "failed"
+            ]
+          },
+          "build": {
+            "type": "string",
+            "description": "应用工坊 project_build 成功返回的 id，仅填写本次实际受测构建"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "实际观察到的应用用途、当前模式及主要风险。先了解应用再规划。"
+          },
+          "provider": {
+            "type": "string",
+            "description": "已核对的来源插件 ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "已核对的源工程或初始构建编号"
+          },
+          "installation": {
+            "type": "string",
+            "description": "新版本在目标实例的安装或版本核验依据，不得只写编译成功"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "regress 时仅复测所选基线用例编号，含关联场景，不与 only=failed 混用。only=upgrade 时选择需核实数据保留的用例，要求同设备更高构建"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "test_record",
+      "description": "按 id 原子保存实测结果与缺陷判断，可一次提交。新用例填 title。检查 saved 与 warnings。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "测试编号"
+          },
+          "device": {
+            "type": "string",
+            "description": "当前实例名或 serial，多设备必须指定"
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "description": "新用例必填。已有编号可改名，复测时沿用编号"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "untested",
+                    "passed",
+                    "failed",
+                    "blocked",
+                    "review",
+                    "cancelled",
+                    "not_applicable",
+                    "partial"
+                  ]
+                },
+                "steps": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "expected": {
+                  "type": "string",
+                  "description": "预期结果"
+                },
+                "actual": {
+                  "type": "string",
+                  "description": "观察结果，阻塞、取消或不适用时必填原因"
+                },
+                "evidence": {
+                  "type": "string",
+                  "description": "已核实的页面文字、日志摘要或证据引用，须脱敏"
+                },
+                "severity": {
+                  "type": "string",
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low"
+                  ]
+                },
+                "id": {
+                  "type": "string",
+                  "description": "本次测试内稳定编号，如 C01。更新时优先使用"
+                },
+                "merge_into": {
+                  "type": "string",
+                  "description": "把未测重复项合入另一编号，保留目标结果。只传 id 和 merge_into"
+                },
+                "decision": {
+                  "type": "string",
+                  "enum": [
+                    "confirmed",
+                    "changed",
+                    "by_design",
+                    "dismissed",
+                    "deferred"
+                  ],
+                  "description": "可和实测结果一起提交。仅处理旧问题时用 id、decision、note。"
+                },
+                "note": {
+                  "type": "string",
+                  "description": "复现、归因、改动或搁置的具体依据"
+                },
+                "candidate": {
+                  "type": "string",
+                  "description": "changed 后的成功构建编号，可稍后补记，不代表已安装"
+                },
+                "evidence_type": {
+                  "type": "string",
+                  "enum": [
+                    "screen",
+                    "log",
+                    "state",
+                    "source",
+                    "other"
+                  ],
+                  "description": "脱敏文字证据来源，源码分析不能单独证明运行结果"
+                },
+                "checks": {
+                  "type": "array",
+                  "maxItems": 12,
+                  "description": "验收点。多条件逐项列出，复测保留原名。通过需证据，漏项不能全过。",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "passed",
+                          "failed",
+                          "untested",
+                          "blocked"
+                        ]
+                      },
+                      "evidence": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "status"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 12
+          },
+          "capture": {
+            "type": "boolean",
+            "description": "用户明确同意且当前屏幕可公开时才设为 true"
+          },
+          "scope": {
+            "type": "string",
+            "description": "修订本次测试范围，保留原始范围"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "实际观察到的应用用途、当前模式及主要风险。先了解应用再规划。"
+          },
+          "provider": {
+            "type": "string",
+            "description": "已核对的来源插件 ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "已核对的源工程或初始构建编号"
+          }
+        },
+        "required": [
+          "run",
+          "cases"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "test_report",
+      "description": "查询索引、验收差异和待办。finish=true 收尾，未测先补测或填写 partial_reason。format 仅按要求导出。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "string",
+            "description": "测试编号"
+          },
+          "finish": {
+            "type": "boolean"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "baseline": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "html",
+              "md"
+            ]
+          },
+          "partial_reason": {
+            "type": "string",
+            "description": "确实无法继续时的具体原因，生成部分报告，不等于已完成"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "description": "精读指定编号，最多 6 个。省略时只返回索引，offset 可逐页读详情"
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "manifest_version": 2,
+  "id": "__ID__",
+  "name": "__NAME__",
+  "version": "0.3.2",
+  "author": "Qgenie",
+  "description": "在舞台空白区或投屏画面内悬浮显示实时 FPS、CPU、内存与电量温度；支持按住自由拖动位置与边缘记忆，并在设置页提供 60 秒趋势曲线",
+  "runtime": { "entry": "index.mjs" },
+  "surfaces": {
+    "overlay": {
+      "entry": "overlay.html",
+      "auto_mount": true,
+      "scope": "stage",
+      "draggable": true
+    },
+    "settings": { "entry": "ui.html", "title": "性能悬浮窗" },
+    "panel": { "entry": "ui.html" }
+  },
+  "contributes": {
+    "buttons": [
+      {
+        "id": "hud",
+        "slot": "stage.head",
+        "label": "HUD",
+        "icon": "gauge",
+        "title": "性能悬浮窗（点击一键显隐浮窗）",
+        "action": "toggle:overlay"
+      },
+      {
+        "id": "hud-curves",
+        "slot": "stage.devbar",
+        "label": "性能曲线",
+        "icon": "activity",
+        "title": "打开「设置 → 性能悬浮窗」查看 60 秒曲线与布局设置",
+        "action": "open:settings",
+        "dev_only": true
+      }
+    ],
+    "context_menu": [
+      { "label": "性能曲线", "action": "open:panel" },
+      { "label": "设置", "action": "open:settings" },
+      { "label": "隐藏", "action": "toggle:overlay" }
+    ]
+  },
+  "capabilities": [
+    { "id": "device.read", "why": "采集设备 FPS、CPU、内存、电量与温度等实时性能指标" }
+  ],
+  "config": {
+    "mode": {
+      "type": "enum",
+      "values": ["full", "compact"],
+      "default": "full",
+      "label": "显示样式（full 完整卡片 / compact 迷你胶囊）"
+    },
+    "interval_ms": {
+      "type": "number",
+      "min": 500,
+      "max": 5000,
+      "default": 1000,
+      "label": "采样间隔（毫秒）"
+    },
+    "opacity": {
+      "type": "number",
+      "min": 35,
+      "max": 100,
+      "default": 84,
+      "label": "背景不透明度（%）"
+    }
+  }
+}

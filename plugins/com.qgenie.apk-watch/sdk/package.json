@@ -1,0 +1,10 @@
+{
+  "name": "@qgenie/plugin-sdk",
+  "version": "0.1.0",
+  "description": "Qgenie 插件运行时 SDK：把你的插件挂到宿主的上下文上",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts"],
+  "license": "MIT"
+}

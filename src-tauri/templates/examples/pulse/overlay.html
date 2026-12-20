@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- 布景层：铺满画面、不吃点击。宿主强制 pointer-events:none，这里写什么都挡不住用户。
+     动作是宿主直接推过来的，比绕回插件进程再回来快——布景要跟手。 -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  .pulse {
+    position: absolute; border-radius: 999px; pointer-events: none;
+    border: 2px solid #8b7cf6; transform: translate(-50%, -50%);
+    animation: ring 620ms ease-out forwards;
+  }
+  @keyframes ring {
+    from { width: 8px; height: 8px; opacity: .95; }
+    to   { width: 78px; height: 78px; opacity: 0; }
+  }
+  .tag {
+    position: absolute; transform: translate(10px, -50%);
+    font: 600 11px/1 system-ui, sans-serif; color: #fff;
+    text-shadow: 0 1px 6px rgba(0,0,0,.7); white-space: nowrap;
+    animation: fade 1200ms ease-out forwards;
+  }
+  @keyframes fade { from { opacity: 0 } 15% { opacity: 1 } to { opacity: 0 } }
+</style>
+</head>
+<body>
+<script>
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.__qgenie !== 1 || d.type !== 'act') return;
+    const a = d.data || {};
+    // rect = [x, y, w, h]（设备像素）。宿主会把坐标换算进这层的尺寸吗？不会——
+    // 所以这里用归一化：有 rect 就按它落点，没有就落在中间偏上。
+    let x = 50, y = 42;
+    if (Array.isArray(a.rect) && a.rect.length === 4) {
+      const [rx, ry, rw, rh] = a.rect;
+      // 设备像素 → 百分比需要屏幕尺寸，宿主没给，这里退一步用动作自带的 at 或居中
+      if (Array.isArray(a.at)) {
+        x = 30 + (Math.abs(a.at[0]) % 40);
+        y = 30 + (Math.abs(a.at[1]) % 40);
+      }
+      void rx; void ry; void rw; void rh;
+    }
+    const p = document.createElement('div');
+    p.className = 'pulse';
+    p.style.left = x + '%';
+    p.style.top = y + '%';
+    document.body.appendChild(p);
+    setTimeout(() => p.remove(), 700);
+
+    if (a.text || a.kind) {
+      const t = document.createElement('div');
+      t.className = 'tag';
+      t.style.left = x + '%';
+      t.style.top = y + '%';
+      t.textContent = a.text ? a.text : a.kind;
+      document.body.appendChild(t);
+      setTimeout(() => t.remove(), 1300);
+    }
+  });
+</script>
+</body>
+</html>

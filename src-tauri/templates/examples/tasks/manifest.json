@@ -1,0 +1,27 @@
+{
+  "manifest_version": 2,
+  "id": "__ID__",
+  "name": "__NAME__",
+  "version": "0.1.0",
+  "description": "示例：一个任务清单，用 store 存数据，agent 能读写它",
+  "runtime": { "entry": "index.mjs" },
+  "surfaces": { "panel": { "entry": "ui.html" } },
+  "capabilities": [],
+  "tools": [
+    {
+      "name": "__TOOL___add",
+      "description": "往任务清单里加一条。返回当前总数",
+      "parameters": {
+        "type": "object",
+        "properties": { "text": { "type": "string", "description": "任务内容" } },
+        "required": ["text"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "__TOOL___list",
+      "description": "列出还没做完的任务",
+      "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  ]
+}

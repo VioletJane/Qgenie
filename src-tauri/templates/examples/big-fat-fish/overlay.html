@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; width: 100%; height: 100%;
+    overflow: hidden; background: transparent;
+    pointer-events: none; user-select: none;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+
+  .stage {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  /* 立绘和宿主交互区使用相同的舞台坐标。 */
+  .actor {
+    position: absolute;
+    left: 78%;
+    top: 70%;
+    width: var(--fish-w, 86px);
+    height: var(--fish-h, 112px);
+    will-change: left, top;
+  }
+
+  /* 脚底柔和投影，增强立绘贴合感 */
+  .shadow {
+    position: absolute;
+    left: 50%;
+    bottom: 2px;
+    width: 58%;
+    height: 10px;
+    transform: translateX(-50%);
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.42) 0%, rgba(15, 23, 42, 0) 72%);
+    transition: transform .25s ease, opacity .25s ease;
+  }
+
+  /* 翻转层：仅用于左侧视图镜像朝右，绝不做任何扭曲变形 */
+  .flip {
+    position: absolute;
+    inset: 0;
+    transform-origin: 50% 96%;
+    transition: transform .18s ease,translate .32s cubic-bezier(.2,1.6,.5,1);
+  }
+  .actor.face-right .flip {
+    transform: scaleX(-1);
+  }
+
+  /* 物理轻缓动层（脚底锚点呼吸/轻柔步态） */
+  .rig {
+    position: absolute;
+    inset: 0;
+    transform-origin: 50% 96%;
+  }
+  .actor.anim-share .rig { animation: shareHop .78s ease-out both; }
+  @keyframes shareHop {
+    0%, 65%, 100% {transform: translateY(0)}
+    34% {transform: translateY(-8%) rotate(-5deg)}
+    82% {transform: translateY(-3%) rotate(3deg)}
+  }
+  .actor.anim-ponder .rig { animation: ponder 2.6s ease-in-out infinite; }
+  @keyframes ponder { 50% {transform: rotate(4deg) translateY(-2%)} }
+  .actor.anim-breathe .rig {
+    animation: fishBreathe 3.4s ease-in-out infinite;
+  }
+  .actor.anim-walk .rig {
+    animation: fishWalk 0.92s ease-in-out infinite;
+  }
+  .actor.anim-explore .rig {
+    animation: fishExplore 2.2s ease-in-out infinite;
+  }
+  .actor.anim-still .rig {
+    animation: none;
+  }
+
+  @keyframes fishBreathe {
+    0%, 100% { transform: translateY(0px) scaleY(1); }
+    50% { transform: translateY(-2.5px) scaleY(1.016); }
+  }
+  @keyframes fishWalk {
+    0%, 100% { transform: translateY(0px) rotate(-1.2deg); }
+    25% { transform: translateY(-3.5px) rotate(0.4deg); }
+    50% { transform: translateY(-0.5px) rotate(1.3deg); }
+    75% { transform: translateY(-3.5px) rotate(-0.4deg); }
+  }
+  @keyframes fishExplore {
+    0%, 100% { transform: translateY(0px) scale(1); }
+    50% { transform: translateY(-4px) scale(1.014); }
+  }
+
+  /* 三视图高清原画叠加预载，切换瞬间零闪烁 */
+  .sprite {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 0;
+    filter: drop-shadow(0 3px 6px rgba(15, 23, 42, 0.28));
+    transition: opacity .16s ease;
+    image-rendering: auto;
+  }
+  .actor[data-view="front"] .sp-front,
+  .actor[data-view="side"]  .sp-side,
+  .actor[data-view="back"]  .sp-back {
+    opacity: 1;
+  }
+
+  /* 头顶心情 / 状态小贴纸 */
+  .mood-tag {
+    position: absolute;
+    top: -10px;
+    right: -2px;
+    font-size: 13px;
+    line-height: 1;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .45));
+    opacity: 0;
+    transform: translateY(3px) scale(0.85);
+    transition: opacity .22s ease, transform .22s ease;
+  }
+  .bubble.below + .mood-tag { top: 3px; }
+  .mood-tag.show {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    animation: moodFloat 2.4s ease-in-out infinite;
+  }
+  @keyframes moodFloat {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-3px); }
+  }
+
+  /* 海洋蓝玻璃拟态气泡（自动防出界对齐） */
+  .bubble {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: var(--bubble-x, 0px);
+    width: min(184px, calc(100vw - 10px));
+    text-align: center;
+    transform: translateY(6px);
+    padding: 6px 10px;
+    border-radius: 12px;
+    border: 1px solid rgba(147, 197, 253, 0.34);
+    background: rgba(15, 23, 42, 0.84);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 8px 20px rgba(2, 6, 23, 0.42);
+    color: #f1f5f9;
+    font-size: 11px;
+    line-height: 1.45;
+    word-break: break-word;
+    opacity: 0;
+    transition: opacity .24s ease, transform .24s ease;
+  }
+  .bubble.show { opacity: 1; transform: translateY(0); }
+  .bubble.below { top: calc(100% + 6px); bottom: auto; }
+
+  /* 轻柔水泡粒子层 */
+  .fx-layer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .water-dot {
+    position: absolute;
+    border-radius: 50%;
+    border: 1px solid rgba(125, 211, 252, 0.72);
+    background: radial-gradient(circle at 32% 32%, rgba(224, 242, 254, 0.85), rgba(56, 189, 248, 0.14));
+    animation: riseFade 1.8s ease-out forwards;
+  }
+  @keyframes riseFade {
+    0% { opacity: 0.75; transform: translate(0, 0) scale(0.7); }
+    100% { opacity: 0; transform: translate(var(--dx, 6px), -34px) scale(1.15); }
+  }
+  .actor.busy :is(.bubble,.mood-tag){visibility:hidden}
+  .actor.busy .flip{transition:none}
+  .anim-reach .rig{animation:reach .26s ease-out}
+  @keyframes reach{45%{transform:translate(-5%,2%) rotate(-5deg)}}
+  .splash{position:absolute;width:22px;height:22px;translate:-50% -50%;border:2px solid #31c8ff;
+    border-radius:50%;box-shadow:0 0 0 2px #ffffffbd,inset 0 0 6px #74e5ff;animation:splash .52s ease-out forwards}
+  @keyframes splash{from{scale:.6}to{scale:2.2;opacity:0}}
+  .anim-sleep .rig{animation:doze 3s ease-in-out infinite}
+  @keyframes doze{50%{transform:translateY(3%) rotate(3deg)}}
+  .actor.anim-sleep .sp-front{opacity:0}
+  .actor.anim-sleep .sp-sleep{opacity:1}
+  .anim-lift .flip{translate:0 -5%}
+  .anim-lift .shadow{opacity:.28;transform:translateX(-50%) scale(.65)}
+  .anim-lift .rig{animation:none}
+  .rig{rotate:var(--swing,0deg)}
+  .anim-lift .rig,.settling .rig{transform-origin:50% 15%}
+  .anim-sleep::after{content:"z ᶻ ᴢ";position:absolute;top:6%;right:-3%;font:bold 16px/1 system-ui;
+    color:#4685bf;text-shadow:0 0 4px white,0 0 2px white;animation:zzz 2s ease-out infinite}
+  .anim-sleep.quiet .rig,.anim-sleep.quiet::after{animation:none}
+  @keyframes zzz{from{transform:translate(-3px,3px) rotate(-16deg)}to{transform:translate(3px,-12px) rotate(-16deg);opacity:.15}}
+  @media(prefers-reduced-motion:reduce){
+    .actor *,.actor::after,.water-dot,.splash{animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <div class="fx-layer" id="fxLayer"></div>
+    <div class="actor anim-breathe" id="actor" data-view="front">
+      <div class="bubble" id="bubble"></div>
+      <div class="mood-tag" id="moodTag"></div>
+      <div class="shadow"></div>
+      <div class="flip">
+        <div class="rig">
+          <img class="sprite sp-front" src="assets/fish_front.png" alt="大肥鱼正面">
+          <img class="sprite sp-side" src="assets/fish_side.png" alt="大肥鱼侧面">
+          <img class="sprite sp-sleep" src="assets/fish_sleep.png" alt="大肥鱼闭眼">
+          <img class="sprite sp-back" src="assets/fish_back.png" alt="大肥鱼背面">
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  let seq = 0;
+  const waiting = new Map();
+  let stageInfo = { serial: '', avd: '', running: false, fps: 0, pkg: '', user_idle_ms: 0, user_active: false };
+  let fishData = {
+    mood_tag: 'idle',
+    exploring: false,
+    thinking: false,
+    bubble: '',
+    prefs: { sprite_scale: 100, motion_mode: 'gentle' },
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (e.source !== parent || !d || d.__qgenie !== 1) return;
+    if (d.type === 'feedback-ready') { registerFeedback(); return; }
+    if (d.type === 'feedback') { feedback(d.data); return; }
+    if (d.type === 'overlay-gesture') {
+      gesture(d).catch(() => {
+        fishData.bubble = d.phase === 'tap' ? '暂时没收到摸头，再试一次吧～' : '这次的位置没能保存';
+        syncMoodAndBubble();
+      });
+      return;
+    }
+    if (d.type === 'reply') {
+      const w = waiting.get(d.id);
+      if (!w) return;
+      waiting.delete(d.id);
+      d.ok ? w.resolve(d.data) : w.reject(new Error(d.error || '调用失败'));
+      return;
+    }
+    if (d.type === 'stage' && d.data) {
+      stageInfo = Object.assign(stageInfo, d.data);
+    }
+    if (d.type === 'act' && d.data && !scene && !quiet()) {
+      // 收到动作事件时冒一颗轻柔小水泡表示注意到了
+      spawnBubbleParticle(1);
+    }
+  });
+
+  function call(method, args) {
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      parent.postMessage({ __qgenie: 1, type: 'call', id, method, args: args || {} }, '*');
+      setTimeout(() => {
+        if (waiting.has(id)) {
+          waiting.delete(id);
+          reject(new Error('超时'));
+        }
+      }, 6000);
+    });
+  }
+
+  /* ---- 轻柔物理位置与三视图切换状态机 ---- */
+  // 位置按整个舞台的可移动宽高归一化，缩放后仍可见。
+  const home = {x:0.78, y:0.89};
+  let pos = home, route = null, savedVersion = -1;
+  let nextWanderAt = Date.now() + 7000;
+  let lastFrameAt = performance.now();
+
+  function spawnBubbleParticle(count = 1) {
+    const fx = $('fxLayer');
+    const actor = $('actor');
+    if (!fx || !actor) return;
+    const r = actor.getBoundingClientRect();
+    const sr = $('stage').getBoundingClientRect();
+    if (!sr.width || !r.width) return;
+    for (let i = 0; i < count; i++) {
+      const dot = document.createElement('div');
+      dot.className = 'water-dot';
+      const sz = 4 + Math.random() * 5;
+      dot.style.width = sz + 'px';
+      dot.style.height = sz + 'px';
+      dot.style.left = (r.left - sr.left + r.width * (0.3 + Math.random() * 0.4)) + 'px';
+      dot.style.top = (r.top - sr.top + r.height * (0.28 + Math.random() * 0.35)) + 'px';
+      dot.style.setProperty('--dx', ((Math.random() - 0.5) * 18).toFixed(1) + 'px');
+      fx.appendChild(dot);
+      setTimeout(() => { if (dot.parentNode) dot.parentNode.removeChild(dot); }, 1850);
+    }
+  }
+
+  function applyScaleAndMode() {
+    const actor = $('actor');
+    const p = (fishData && fishData.prefs) || {};
+    const pct = Math.max(60, Math.min(150, Number(p.sprite_scale) || 100));
+    const baseH = Math.max(1, Math.min(Math.round(112 * pct / 100),innerHeight-16,Math.floor((innerWidth-16)*280/216)));
+    const baseW = Math.round(baseH * (216 / 280));
+    size = {width:baseW, height:baseH};
+    actor.style.setProperty('--fish-w', baseW + 'px');
+    actor.style.setProperty('--fish-h', baseH + 'px');
+  }
+
+  function syncMoodAndBubble() {
+    const bubble = $('bubble');
+    const mood = $('moodTag');
+    const txt = (fishData && fishData.bubble) || '';
+    if (txt) {
+      bubble.textContent = txt;
+      bubble.classList.add('show');
+    } else {
+      bubble.classList.remove('show');
+    }
+
+    const icons = {
+      exploring: '🔍',
+      thinking: '💭',
+      hot: '🥵',
+      sleepy: '💤',
+      happy: '✨',
+      curious: '🫧',
+      shy: '💦',
+    };
+    const key = fishData.exploring ? 'exploring' : (fishData.thinking ? 'thinking' : fishData.mood_tag);
+    const ic = icons[key] || '';
+    if (ic) {
+      mood.textContent = ic;
+      mood.classList.add('show');
+    } else {
+      mood.classList.remove('show');
+    }
+  }
+
+  // 三张原画各自的轮廓，坐标以立绘宽高的百分比表示。气泡和阴影不在交互区内。
+  const outlines = {
+    front: [18,29,25,20,36,12,49,9,62,10,74,16,84,27,88,40,96,46,86,47,95,67,96,77,85,82,75,88,61,91,58,98,41,98,37,91,23,88,18,82,6,77,10,63,19,49,6,46,13,42],
+    side: [14,45,15,31,23,21,38,13,52,11,73,16,85,29,86,47,94,69,84,82,72,87,50,89,44,98,36,98,34,91,19,88,23,79,32,69,38,60,22,55,19,47],
+    back: [17,33,25,22,39,12,55,9,69,13,82,22,85,38,96,44,85,47,89,57,97,70,91,80,78,86,63,92,59,98,41,98,38,92,20,87,14,80,7,71,12,58,19,46,7,43,17,39],
+  };
+  outlines.right = outlines.side.map((v,i) => i % 2 ? v : 100 - v);
+  let grab = null, lastHit = '', revision = 0;
+  let size = {width:86, height:112}, x = 0, y = 0;
+  const clamp = (v, max) => Math.max(0, Math.min(v, max));
+  const space = () => ({
+    w: Math.max(0, innerWidth - size.width - 16),
+    h: Math.max(0, innerHeight - size.height - 16),
+  });
+
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const quiet = () => reduced.matches || fishData.prefs?.motion_mode === 'still';
+  let scene = null;
+  function registerFeedback() {
+    parent.postMessage({__qgenie:1,type:'feedback-register',mode:'replace',
+      actions:quiet() || fishData.prefs?.motion_mode!=='gentle' ? ['tap'] :
+        ['tap','long_press','swipe','drag','wait','wait_for'],
+      lead:!quiet() && fishData.prefs?.motion_mode === 'gentle'},'*');
+  }
+  function resetScene() {
+    scene = null;
+    lastHit = '';
+    nextWanderAt = Date.now()+4800;
+    $('fxLayer').replaceChildren();
+  }
+  function splash(pt) {
+    const el=document.createElement('i');
+    el.className='splash';
+    el.style.left=pt.x+'px';
+    el.style.top=pt.y+'px';
+    $('fxLayer').append(el);
+    setTimeout(()=>el.remove(),540);
+  }
+  function feedback(e) {
+    if (e.phase==='reset' || e.phase==='cancel') {resetScene();return;}
+    if (grab || document.hidden) return;
+    const now=performance.now(), screen=e.screen;
+    const point=p=>({x:(screen.x+p.x*screen.width)*innerWidth,y:(screen.y+p.y*screen.height)*innerHeight});
+    if (e.action==='wait' || e.action==='wait_for') {
+      if(e.phase==='prepare'){
+        route=null;
+        placeActor();
+        scene={sleep:true,end:now+Math.min(302000,(e.duration||20000)+1200)};
+      } else if(scene?.sleep) resetScene();
+      return;
+    }
+    if (!Number.isFinite(e.x)) return;
+    const target=point(e.to||e);
+    if (quiet() || fishData.prefs?.motion_mode!=='gentle') {
+      if(e.phase==='execute')splash(target);
+      return;
+    }
+    if(e.phase==='prepare' || !scene?.target) {
+      route=null;
+      const ms=e.own?220:160;
+      scene={from:{x,y},start:now,ms,target,origin:point(e),travel:e.to ? e.duration||320 : 0,
+        right:target.x>innerWidth/2,end:now+4000};
+    }
+    if(e.phase==='execute') {
+      scene.target=target;
+      scene.hit=Math.max(now,scene.start+scene.ms);
+      scene.end=scene.hit+640;
+      scene.travel=0;
+    }
+  }
+  function act(now) {
+    const a=scene, el=$('actor');
+    if (a.sleep) {
+      if (el.dataset.view!=='front') el.dataset.view='front';
+      if (el.className!=='actor busy anim-sleep') el.className='actor busy anim-sleep';
+      return;
+    }
+    const t=clamp((now-a.start)/a.ms,1), k=1-(1-t)**3;
+    const path=a.travel ? clamp((now-a.start)/a.travel,1) : 1;
+    const dest={x:a.origin.x+(a.target.x-a.origin.x)*path,y:a.origin.y+(a.target.y-a.origin.y)*path};
+    const reach=a.hit && now>=a.hit;
+    if(reach && !a.splashed) {splash(a.target);a.splashed=true;}
+    const back=reach?clamp((now-a.hit-290)/350,1):0;
+    const {w,h}=space();
+    const coord=(v,key,lim,offset)=>{
+      const goal=8+clamp(v-offset-8,lim);
+      const live=a.from[key]+(goal-a.from[key])*k;
+      return Math.round(live+(8+pos[key]*lim-live)*back*back*(3-2*back));
+    };
+    x=coord(dest.x,'x',w,size.width*(a.right ? .65 : .35));
+    y=coord(dest.y,'y',h,size.height*.78);
+    if (el.dataset.view!=='side') el.dataset.view='side';
+    const cls='actor busy '+(a.right?'face-right ':'')+(reach?'anim-reach':t<1?'anim-walk':'anim-still');
+    if (el.className!==cls) el.className=cls;
+    el.style.left=x+'px';el.style.top=y+'px';
+  }
+  reduced.addEventListener('change',()=>{resetScene();registerFeedback();});
+
+  function placeActor() {
+    const actor = $('actor'), {w,h} = space();
+    x = 8 + Math.round(grab ? clamp(grab.x + grab.dx, w) : w * pos.x);
+    y = 8 + Math.round(grab ? clamp(grab.y + grab.dy, h) : h * pos.y);
+    const view = actor.classList.contains('face-right') ? 'right' : actor.dataset.view;
+    const key = [x,y,size.width,size.height,view].join(',');
+    if (lastHit === key) return;
+    lastHit = key;
+    actor.style.left = x + 'px';
+    actor.style.top = y + 'px';
+    actor.style.setProperty('--bubble-x', clamp(x + size.width / 2 - 97, innerWidth - 194) + 5 - x + 'px');
+    $('bubble').classList.toggle('below', y < 116 && innerHeight - y - size.height > y);
+    // 静止和呼吸时不持续发送消息，移动也只在落点像素变化时更新。
+    parent.postMessage({__qgenie:1, type:'overlay-layout', hit:{x,y,...size,points:outlines[view]}}, '*');
+  }
+
+  async function gesture({phase, dx, dy}) {
+    if (phase === 'start') {
+      if (scene) resetScene();
+      grab = {x:x-8, y:y-8, dx:0, dy:0};
+      return;
+    }
+    if (phase === 'tap') {
+      grab = null;
+      route = null;
+      nextWanderAt = Date.now() + 12000;
+      spawnBubbleParticle(4);
+      const id = ++revision;
+      const res = await call('fish.pet');
+      if (id === revision) {
+        fishData.sharing = false;
+        fishData.bubble = res.bubble;
+        fishData.mood_tag = 'happy';
+        syncMoodAndBubble();
+      }
+      return;
+    }
+    if (!grab) return;
+    if (phase === 'cancel') { grab = null; return; }
+    if (phase === 'drag' && !grab.moving) {
+      Object.assign(grab,{moving:true, lastX:0, start:performance.now()});
+      route = null;
+    }
+    grab.dx = dx;
+    grab.dy = dy;
+    if (phase !== 'end') return;
+    const {w,h} = space();
+    pos = {x:clamp(grab.x + dx,w) / (w || 1), y:clamp(grab.y + dy,h) / (h || 1)};
+    grab = route = null;
+    nextWanderAt = Date.now() + 10000;
+    placeActor();
+    const id = ++revision;
+    const result = await call('fish.position', pos);
+    if (id === revision) {
+      savedVersion = result.version;
+      revision++;
+    }
+  }
+
+  function wander(dt, ts) {
+    if (!route) {
+      if (ts < nextWanderAt) return;
+      const {w,h} = space();
+      const to = {x:Math.random(), y:Math.random()};
+      const distance = Math.hypot((to.x-pos.x)*w, (to.y-pos.y)*h);
+      if (distance < 32) { nextWanderAt = ts + 2000; return; }
+      route = {from:pos, to, t:0, seconds:Math.max(1.8, distance / 52)};
+      spawnBubbleParticle(1);
+    }
+    const {from,to,seconds} = route;
+    const t = Math.min(1, route.t + dt / seconds);
+    route.t = t;
+    // 起步和停下时减速，横向、纵向共用同一段行程。
+    const k = t*t*(3-2*t);
+    pos = {x:from.x + (to.x-from.x)*k, y:from.y + (to.y-from.y)*k};
+    if (t >= 1) {
+      route = null;
+      nextWanderAt = ts + 8000 + Math.random()*11000;
+    }
+  }
+
+  // 横向移动带动身体滞后，松手后用阻尼收住余摆。
+  let angle = 0, velocity = 0;
+  function swing(actor, dt, now) {
+    const held = grab?.moving && !quiet();
+    if (held) {
+      actor.dataset.view = 'front';
+      if (actor.className !== 'actor anim-lift') actor.className = 'actor anim-lift';
+      velocity += Math.max(-120, Math.min(120, (grab.dx - grab.lastX) * 2));
+      grab.lastX = grab.dx;
+    } else if (!angle && !velocity) return;
+    const target = held ? 6 * Math.sin((now - grab.start) * .006) : 0;
+    velocity += (target - angle) * 100 * dt;
+    velocity *= Math.exp(-dt * (held ? 6 : 10));
+    angle = Math.max(-23, Math.min(23, angle + velocity * dt));
+    if (quiet() || (!held && Math.abs(angle) + Math.abs(velocity) < .15)) {
+      angle = velocity = 0;
+      actor.style.removeProperty('--swing');
+    } else actor.style.setProperty('--swing', angle.toFixed(2) + 'deg');
+  }
+
+  function frame(now) {
+    const dt = Math.min(0.08, (now - lastFrameAt) / 1000);
+    lastFrameAt = now;
+    const actor = $('actor');
+    const mode = fishData.prefs?.motion_mode || 'gentle';
+    const exploring = fishData.exploring;
+    const ts = Date.now();
+    swing(actor, dt, now);
+    if (scene && now>=scene.end) resetScene();
+    if (scene && !grab) {
+      if (lastHit!=='busy') {
+        lastHit='busy';
+        parent.postMessage({__qgenie:1,type:'overlay-layout',hit:null},'*');
+      }
+      act(now);
+      requestAnimationFrame(frame);
+      return;
+    }
+    if (!grab || quiet()) {
+      const sleep = fishData.mood_tag==='sleepy' && !fishData.thinking;
+      if (!quiet() && mode === 'gentle' && !exploring && !sleep && !fishData.thinking && !fishData.bubble) wander(dt, ts);
+      else route = null;
+      const walking = !!route;
+      const facingRight = walking && route.to.x > route.from.x;
+      const view = exploring ? 'back' : walking ? 'side' : 'front';
+      const motion = sleep && !exploring ? 'sleep' : quiet() ? 'still' : exploring ? 'explore' :
+        fishData.sharing ? 'share' : fishData.thinking ? 'ponder' : walking ? 'walk' : 'breathe';
+      const cls = 'actor anim-' + motion + (motion==='sleep' && quiet() ? ' quiet' : '') + (angle ? ' settling' : '') + (walking && facingRight ? ' face-right' : '');
+      if (actor.dataset.view !== view) actor.dataset.view = view;
+      if (actor.className !== cls) actor.className = cls;
+    }
+    placeActor();
+    requestAnimationFrame(frame);
+  }
+
+  async function syncTick() {
+    const id = revision;
+    try {
+      const res = await call('fish.overlay_tick', {stage:stageInfo});
+      if (!res || id !== revision) return;
+      if (!quiet() && !scene && res.bubble && res.bubble !== fishData.bubble) spawnBubbleParticle(2);
+      if (!grab && (savedVersion !== res.position_version ||
+          res.prefs?.motion_mode !== fishData.prefs?.motion_mode)) {
+        savedVersion = res.position_version;
+        pos = res.position || home;
+        route = null;
+        nextWanderAt = Date.now() + 7000;
+      }
+      if (res.prefs?.motion_mode !== fishData.prefs?.motion_mode) {
+        resetScene();
+        fishData = res;
+        registerFeedback();
+      } else fishData = res;
+      applyScaleAndMode();
+      syncMoodAndBubble();
+    } catch (_) {}
+  }
+
+  window.addEventListener('resize', () => {
+    resetScene();
+    applyScaleAndMode();
+    placeActor();
+  });
+  applyScaleAndMode();
+  syncTick();
+  setInterval(syncTick, 2200);
+  setInterval(() => {
+    const mode = (fishData && fishData.prefs && fishData.prefs.motion_mode) || 'gentle';
+    if (!scene && !quiet() && fishData.mood_tag!=='sleepy' && (fishData.exploring || fishData.mood_tag === 'happy' || Math.random() < 0.35)) {
+      spawnBubbleParticle(1);
+    }
+  }, 4500);
+  requestAnimationFrame(frame);
+</script>
+</body>
+</html>

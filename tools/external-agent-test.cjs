@@ -1,0 +1,13 @@
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const ctl = fs.readFileSync('src-tauri/src/ctl.rs','utf8');
+const mcp = fs.readFileSync('src-tauri/src/mcp_server.rs','utf8');
+assert.match(ctl, /capabilities\s+查看外部接口/);
+assert.match(ctl, /batch <file\.json>/);
+assert.match(ctl, /references\/interaction\.md/);
+assert.match(ctl, /SKILL_VERSION/);
+assert.match(mcp, /android_capabilities/);
+assert.match(mcp, /android_find/);
+assert.match(mcp, /structuredContent/);
+assert.match(mcp, /type.:.image/);
+console.log('外部 Agent CLI 能力发现、批处理、渐进 Skill 和 MCP 结构化输出契约通过');

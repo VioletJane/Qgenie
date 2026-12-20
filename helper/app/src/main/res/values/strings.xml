@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Qgenie Helper</string>
+    <string name="service_desc">把屏幕控件树提供给 Qgenie 宿主的感知服务</string>
+</resources>

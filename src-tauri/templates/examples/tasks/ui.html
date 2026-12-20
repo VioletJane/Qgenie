@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>任务清单</title>
+<style>
+  :root { --bg:#16171a; --fg:#e8eaed; --dim:#9ba1ab; --line:#2a2d33; --accent:#8b7cf6; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; padding: 16px 18px; background: var(--bg); color: var(--fg);
+    font: 13px/1.6 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .add { display: flex; gap: 8px; }
+  input[type=text] {
+    flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 7px;
+    border: 1px solid var(--line); background: #101114; color: var(--fg); font-size: 13px;
+  }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  button {
+    height: 30px; padding: 0 12px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--line); background: #1d1f23; color: var(--fg); font-size: 12px;
+  }
+  button:hover { border-color: var(--accent); }
+  ul { list-style: none; margin: 0; padding: 0; flex: 1; overflow: auto; }
+  li {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+    margin-bottom: 6px; background: #101114;
+  }
+  li.done .text { text-decoration: line-through; color: var(--dim); }
+  .text { flex: 1; word-break: break-word; }
+  .tick { cursor: pointer; color: var(--dim); user-select: none; }
+  li.done .tick { color: var(--accent); }
+  .foot { display: flex; justify-content: space-between; color: var(--dim); font-size: 11.5px; }
+  .empty { color: var(--dim); text-align: center; padding: 24px 0; }
+</style>
+</head>
+<body>
+  <h1>任务清单</h1>
+  <div class="add">
+    <input type="text" id="text" placeholder="要做的事，回车加入" maxlength="120">
+    <button id="add">加入</button>
+  </div>
+  <ul id="list"></ul>
+  <div class="foot">
+    <span id="count">—</span>
+    <span><button id="clear" style="height:24px;font-size:11px">清掉已完成的</button></span>
+  </div>
+
+<script>
+  /* 和老插件一样，只有 postMessage 这一条通道。
+     区别是这里调的方法（ui.list / ui.add …）都是本插件 index.mjs 里 ctx.handle 暴露的。 */
+  let seq = 0;
+  const waiting = new Map();
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.__qgenie !== 1 || d.type !== 'reply') return;
+    const w = waiting.get(d.id);
+    if (!w) return;
+    waiting.delete(d.id);
+    d.ok ? w.resolve(d.data) : w.reject(new Error(d.error || '失败'));
+  });
+
+  function call(method, args) {
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      parent.postMessage({ __qgenie: 1, type: 'call', id, method, args: args || {} }, '*');
+      setTimeout(() => {
+        if (waiting.has(id)) {
+          waiting.delete(id);
+          reject(new Error(method + ' 超时'));
+        }
+      }, 15000);
+    });
+  }
+
+  const listEl = document.getElementById('list');
+
+  async function render() {
+    let items = [];
+    try {
+      items = await call('ui.list');
+    } catch (e) {
+      listEl.innerHTML = '<div class="empty">读不到数据：' + e.message + '</div>';
+      return;
+    }
+    listEl.innerHTML = '';
+    if (items.length === 0) {
+      listEl.innerHTML = '<div class="empty">还没有任务</div>';
+    }
+    items.forEach((it) => {
+      const li = document.createElement('li');
+      if (it.done) li.className = 'done';
+      const tick = document.createElement('span');
+      tick.className = 'tick';
+      tick.textContent = it.done ? '☑' : '☐';
+      tick.addEventListener('click', async () => {
+        await call('ui.toggle', { key: it.key });
+        render();
+      });
+      const t = document.createElement('span');
+      t.className = 'text';
+      t.textContent = it.text;
+      li.appendChild(tick);
+      li.appendChild(t);
+      listEl.appendChild(li);
+    });
+    const left = items.filter((x) => !x.done).length;
+    document.getElementById('count').textContent = `共 ${items.length} 条，未完成 ${left}`;
+  }
+
+  async function addNow() {
+    const input = document.getElementById('text');
+    const t = input.value.trim();
+    if (!t) return;
+    try {
+      await call('ui.add', { text: t });
+      input.value = '';
+      await render();
+    } catch (e) {
+      alert('加不上：' + e.message);
+    }
+  }
+
+  document.getElementById('add').addEventListener('click', addNow);
+  document.getElementById('text').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addNow();
+  });
+  document.getElementById('clear').addEventListener('click', async () => {
+    await call('ui.clear_done');
+    render();
+  });
+
+  render();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "id": "com.qgenie.workshop",
+  "name": "应用工坊",
+  "version": "1.6.0",
+  "agent": {
+    "description": "查找、创建与编辑 Android 工程、导入离线资源，构建签名 APK。",
+    "skills": ["SKILL.md"],
+    "context": true
+  },
+  "author": "Qgenie",
+  "description": "让主 Agent 开发、构建与验收 Android 应用，管理源码、资源、草稿和历史版本。",
+  "capabilities": []
+}

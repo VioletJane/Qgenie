@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "id": "__ID__",
+  "name": "__NAME__",
+  "version": "0.1.0",
+  "description": "示例：把 agent 在设备上的动作变成画面上的波纹，同时统计各类动作",
+  "runtime": { "entry": "index.mjs" },
+  "surfaces": {
+    "overlay": { "entry": "overlay.html" },
+    "panel": { "entry": "ui.html" }
+  },
+  "capabilities": [
+    { "id": "device.read", "why": "要看懂 agent 在点什么（坐标与控件文字）" }
+  ]
+}

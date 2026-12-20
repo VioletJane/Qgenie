@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>新插件</title>
+<!--
+  这个页面跑在 sandbox="allow-scripts" 的 iframe 里：没有 allow-same-origin，
+  摸不到 parent 的 DOM、没有 localStorage、没有 __TAURI__。
+  唯一的通道是下面这段 postMessage。
+
+  两个方向：
+    · 调插件自己的运行时：call('你 handle 过的名字', 参数) → 进 index.mjs 的 ctx.handle
+    · 调宿主开放的方法：同一条通道，方法名换掉就行（需要 manifest 里声明相应能力）
+
+  样式和脚本必须内联：CSP 的 style-src/script-src 只认 unsafe-inline。
+  图片可以用相对路径（宿主会从插件目录取），但不能加载远程图片。
+-->
+<style>
+  :root { --bg:#16171a; --fg:#e8eaed; --dim:#9ba1ab; --line:#2a2d33; --accent:#8b7cf6; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; padding: 18px 20px; background: var(--bg); color: var(--fg);
+    font: 13px/1.65 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  h1 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  .sub { color: var(--dim); font-size: 11.5px; margin-bottom: 16px; }
+  button {
+    height: 28px; padding: 0 12px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--line); background: #1d1f23; color: var(--fg); font-size: 12px;
+  }
+  button:hover { border-color: var(--accent); }
+  pre {
+    margin: 14px 0 0; padding: 10px 12px; border-radius: 8px;
+    background: #101114; border: 1px solid var(--line);
+    font: 11.5px/1.6 "Cascadia Mono", Consolas, monospace; color: #b9c0cc;
+    white-space: pre-wrap; word-break: break-word; min-height: 42px;
+  }
+</style>
+</head>
+<body>
+  <h1>新插件</h1>
+  <div class="sub">改 manifest.json 里的 id 和这个目录的名字，两者必须一致。</div>
+  <button id="ping">调一下自己的运行时</button>
+  <pre id="out">还没调过</pre>
+
+<script>
+  // 极简调用桥，50 行不到。需要更多方法时照这个抄。
+  let seq = 0;
+  const waiting = new Map();
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.__qgenie !== 1) return;
+    if (d.type === 'reply' && waiting.has(d.id)) {
+      const w = waiting.get(d.id);
+      waiting.delete(d.id);
+      d.ok ? w.resolve(d.data) : w.reject(new Error(d.error || '调用失败'));
+    }
+    if (d.type === 'act') {
+      // 宿主的 agent 动了设备。没声明 device.read 的话收不到 text
+      console.log('act', d.data.kind, d.data.text);
+    }
+    if (d.type === 'tool') {
+      // 有运行时的插件走不到这里：宿主会直接把工具交给 index.mjs
+      parent.postMessage(
+        { __qgenie: 1, type: 'tool-reply', id: d.id, ok: false, text: '请在 index.mjs 里实现' },
+        '*'
+      );
+    }
+  });
+
+  function call(method, args) {
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      parent.postMessage({ __qgenie: 1, type: 'call', id: id, method: method, args: args || {} }, '*');
+      setTimeout(() => {
+        if (waiting.has(id)) {
+          waiting.delete(id);
+          reject(new Error(method + ' 超时'));
+        }
+      }, 15000);
+    });
+  }
+
+  document.getElementById('ping').addEventListener('click', async () => {
+    const out = document.getElementById('out');
+    try {
+      const r = await call('ping', { text: '来自界面' });
+      out.textContent = JSON.stringify(r, null, 2);
+    } catch (e) {
+      out.textContent = '失败：' + e.message;
+    }
+  });
+</script>
+</body>
+</html>

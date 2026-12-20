@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "com.qgenie.apk-watch",
+  "name": "APK 热装监听",
+  "version": "0.1.0",
+  "author": "Qgenie",
+  "description": "监听授权的构建目录，自动安装新增或更新的 APK 到指定设备，可选安装后启动应用。",
+  "runtime": { "entry": "index.mjs" },
+  "surfaces": { "settings": { "entry": "ui.html", "title": "APK 热装监听" } },
+  "contributes": { "buttons": [
+    { "id": "watch", "slot": "stage.head", "label": "APK", "icon": "layers", "title": "APK 热装监听", "action": "open:settings" }
+  ] },
+  "capabilities": [
+    { "id": "fs.read", "why": "请选择专用 APK 构建输出目录，仅监听该目录第一层的 APK 变化" },
+    { "id": "device.read", "why": "安装前检查目标设备是否在线、实例与序列号是否一致" },
+    { "id": "device.app", "why": "向指定设备覆盖安装更新的 APK，并在你开启启动选项后打开应用" }
+  ]
+}

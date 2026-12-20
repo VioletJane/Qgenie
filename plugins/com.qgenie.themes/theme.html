@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>主题工坊</title>
+<style>
+  :root {
+    --bg: #15171b;
+    --panel: #1b1e24;
+    --card: #22262e;
+    --line: #2d323c;
+    --fg: #ebedf2;
+    --dim: #9aa2b1;
+    --accent: #8b7cf6;
+    --ok: #4ade80;
+    --err: #f87171;
+  }
+  :root[data-theme="light"] {
+      --bg: #f4f6f9;
+      --panel: #ffffff;
+      --card: #f7f9fc;
+      --line: #dfe4ed;
+      --fg: #181c24;
+      --dim: #667085;
+      --accent: #6355dc;
+      --ok: #15803d;
+      --err: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 13px/1.55 "Inter", "HarmonyOS Sans SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  .wrap {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 18px 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  h1 { margin: 0; font-size: 15px; font-weight: 600; }
+  .sub { font-size: 11.5px; color: var(--dim); }
+  .sec-t {
+    font-size: 11.5px;
+    color: var(--dim);
+    margin: 0 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    gap: 9px;
+  }
+  .preset {
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--fg);
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+    transition: border-color .12s, transform .1s, box-shadow .12s;
+  }
+  .preset:hover { border-color: var(--accent); }
+  .preset.on {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .swatches {
+    display: flex;
+    height: 28px;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1px solid rgba(127, 127, 127, .22);
+    margin-bottom: 8px;
+  }
+  .sw-half {
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 4px;
+  }
+  .sw-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, .45);
+  }
+  .p-name { font-size: 12.5px; font-weight: 500; }
+  .p-desc { font-size: 10.5px; color: var(--dim); margin-top: 1px; }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .seg {
+    display: inline-flex;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--dim);
+    font: inherit;
+    font-size: 11.5px;
+    padding: 3px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .seg button.on {
+    background: var(--panel);
+    color: var(--fg);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .14);
+  }
+  .colors {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px 16px;
+  }
+  .c-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .c-row label { font-size: 12px; color: var(--dim); }
+  .c-ctl { display: flex; align-items: center; gap: 6px; }
+  .c-hex { font: 11px/1 monospace; color: var(--dim); width: 58px; text-align: right; }
+  input[type=color] {
+    width: 34px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .opt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .opt-row .lab { font-size: 12px; color: var(--fg); }
+
+  .foot {
+    flex: 0 0 auto;
+    padding: 10px 20px;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .msg {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  .btn {
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--fg);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 500;
+  }
+  .btn.primary:hover { opacity: .9; }
+  .btn:disabled { opacity:.55; cursor:wait; }
+  .msg.err {white-space:normal; overflow-wrap:anywhere;}
+  .preset.on {background:color-mix(in srgb, var(--accent) 8%, var(--panel));}
+  @media(max-width:520px) {
+    .colors {grid-template-columns:1fr;}
+    .head, .opt-row, .foot {flex-wrap:wrap;}
+    .foot .msg {flex-basis:100%;white-space:normal;}
+    .sub {display:none;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>主题工坊</h1>
+    <span class="sub">深浅配色跟随 Qgenie 外观切换</span>
+  </div>
+
+  <div>
+    <div class="sec-t"><span>内置双模式预设</span><span id="pickedName">宣纸墨韵</span></div>
+    <div class="grid" id="presetGrid"></div>
+  </div>
+
+  <div>
+    <div class="sec-t">
+      <span>配色微调</span>
+      <div class="seg" id="editModeSeg">
+        <button type="button" data-mode="light" class="on">浅色</button>
+        <button type="button" data-mode="dark">深色</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="colors">
+        <div class="c-row">
+          <label>强调色</label>
+          <div class="c-ctl"><span class="c-hex" data-hex="--agent"></span><input type="color" data-token="--agent" value="#3d6b5e"></div>
+        </div>
+        <div class="c-row">
+          <label>外壳背景</label>
+          <div class="c-ctl"><span class="c-hex" data-hex="--bg"></span><input type="color" data-token="--bg" value="#f0ece3"></div>
+        </div>
+        <div class="c-row">
+          <label>面板背景</label>
+          <div class="c-ctl"><span class="c-hex" data-hex="--panel"></span><input type="color" data-token="--panel" value="#fcfaf5"></div>
+        </div>
+        <div class="c-row">
+          <label>正文文字</label>
+          <div class="c-ctl"><span class="c-hex" data-hex="--text"></span><input type="color" data-token="--text" value="#24211c"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="sec-t"><span>圆角与操作手感</span></div>
+    <div class="card">
+      <div class="opt-row">
+        <span class="lab">界面圆角</span>
+        <div class="seg" id="radiusSeg">
+          <button type="button" data-val="sharp">利落</button>
+          <button type="button" data-val="normal" class="on">标准</button>
+          <button type="button" data-val="soft">圆润</button>
+        </div>
+      </div>
+      <div class="opt-row">
+        <span class="lab">Agent 反馈手感</span>
+        <div class="seg" id="fxSeg">
+          <button type="button" data-val="snappy">轻快</button>
+          <button type="button" data-val="normal" class="on">标准</button>
+          <button type="button" data-val="vivid">柔和醒目</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="foot">
+  <div class="msg" id="msg" role="status">选择预设或微调配色，应用后生效。</div>
+  <button class="btn" id="reset" type="button">恢复默认</button>
+  <button class="btn primary" id="apply" type="button">应用主题</button>
+</div>
+
+<script>
+  let seq = 0;
+  const waiting = new Map();
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (e.source !== parent || d?.__qgenie !== 1) return;
+    if (d.type === 'stage') {
+      const mode = d.data?.theme === 'light' ? 'light' : 'dark';
+      const root = document.documentElement;
+      if (root.dataset.theme !== mode) {
+        root.dataset.theme = mode;
+        root.style.colorScheme = mode;
+      }
+      return;
+    }
+    if (d.type !== 'reply') return;
+    const w = waiting.get(d.id);
+    if (!w) return;
+    clearTimeout(w.timer);
+    waiting.delete(d.id);
+    d.ok ? w.resolve(d.data) : w.reject(new Error(d.error || '失败'));
+  });
+  function call(method, args) {
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (waiting.delete(id)) reject(new Error('请求超时，请重试'));
+      }, 8000);
+      waiting.set(id, { resolve, reject, timer });
+      parent.postMessage({ __qgenie: 1, type: 'call', id, method, args: args || {} }, '*');
+    });
+  }
+
+  /* 5 套完整双模式预设：每套都填满基础面、层级面、边框、文字与强调色，
+     这样切到浅色或深色时不会露出一半系统默认色。所有 key 均在宿主白名单内。 */
+  const PRESETS = [
+    {
+      id: 'paper',
+      name: '宣纸墨韵',
+      desc: '温润纸感 · 黛绿',
+      light: {
+        '--stage-bg': '#f6f3ec', '--bg': '#efeae0', '--panel': '#fcfaf5',
+        '--card': '#fffdf9', '--card-hover': '#f5f1e8',
+        '--border': '#e2dacb', '--border-soft': '#ece6da',
+        '--deep': '#ffffff', '--s1': '#ebe5d8', '--s2': '#f5f1e7', '--s3': '#fffdf9',
+        '--s4': '#e6dfd0', '--s5': '#dfd7c6', '--hover': '#e5decb', '--hover-2': '#dad1bc',
+        '--edge': '#e6dfd1', '--edge-2': '#dcd4c4', '--edge-3': '#d0c6b3', '--edge-4': '#c3b8a3', '--edge-5': '#b5a992',
+        '--text': '#25221c', '--text-1': '#171511', '--text-2': '#554f44', '--text-2b': '#645d50',
+        '--text-3': '#7f7769', '--text-4': '#9c9383', '--text-5': '#70685b', '--muted': '#aba292',
+        '--agent': '#356c5c', '--accent-2': '#295749', '--accent-3': '#4d8a78',
+      },
+      dark: {
+        '--stage-bg': '#0e0d0b', '--bg': '#151411', '--panel': '#1c1a17',
+        '--card': '#23201c', '--card-hover': '#2b2722',
+        '--border': '#34302a', '--border-soft': '#292520',
+        '--deep': '#11100d', '--s1': '#191714', '--s2': '#201e1a', '--s3': '#26231e',
+        '--s4': '#2e2a24', '--s5': '#353029', '--hover': '#332e28', '--hover-2': '#423c34',
+        '--edge': '#292520', '--edge-2': '#36312a', '--edge-3': '#403a32', '--edge-4': '#4a4339', '--edge-5': '#554d42',
+        '--text': '#ede8df', '--text-1': '#f7f3eb', '--text-2': '#aba396', '--text-2b': '#999184',
+        '--text-3': '#7a7266', '--text-4': '#5d564c', '--text-5': '#6c6459', '--muted': '#5c554b',
+        '--agent': '#5db89d', '--accent-2': '#7bcbb3', '--accent-3': '#a4decc',
+      },
+    },
+    {
+      id: 'sage',
+      name: '青苔微风',
+      desc: '森林鼠尾草',
+      light: {
+        '--stage-bg': '#f4f7f5', '--bg': '#ebf1ed', '--panel': '#fafdfb',
+        '--card': '#ffffff', '--card-hover': '#f1f6f3',
+        '--border': '#d8e3dc', '--border-soft': '#e5eee8',
+        '--deep': '#ffffff', '--s1': '#e6efe9', '--s2': '#f1f6f3', '--s3': '#ffffff',
+        '--s4': '#e1ebe4', '--s5': '#d6e3da', '--hover': '#dde8e0', '--hover-2': '#d0dfd4',
+        '--edge': '#dce7e0', '--edge-2': '#cfe0d5', '--edge-3': '#c1d5c8', '--edge-4': '#b3cab9', '--edge-5': '#a4beac',
+        '--text': '#18241d', '--text-1': '#0f1813', '--text-2': '#44594d', '--text-2b': '#546b5e',
+        '--text-3': '#6c8275', '--text-4': '#8ba094', '--text-5': '#5e7367', '--muted': '#99ada1',
+        '--agent': '#2b7a5b', '--accent-2': '#216349', '--accent-3': '#3f9674',
+      },
+      dark: {
+        '--stage-bg': '#0b100e', '--bg': '#101714', '--panel': '#161f1b',
+        '--card': '#1c2722', '--card-hover': '#23312b',
+        '--border': '#2a3a33', '--border-soft': '#202e28',
+        '--deep': '#0d1310', '--s1': '#141d19', '--s2': '#1a2520', '--s3': '#202d27',
+        '--s4': '#273630', '--s5': '#2e4038', '--hover': '#2a3b34', '--hover-2': '#364b42',
+        '--edge': '#202e28', '--edge-2': '#2c3d35', '--edge-3': '#34483f', '--edge-4': '#3d5349', '--edge-5': '#475f54',
+        '--text': '#e4efe9', '--text-1': '#f2faf6', '--text-2': '#98b0a3', '--text-2b': '#869e91',
+        '--text-3': '#667e72', '--text-4': '#4b6156', '--text-5': '#586f63', '--muted': '#4b6156',
+        '--agent': '#4fd19b', '--accent-2': '#74deb2', '--accent-3': '#a4ecd0',
+      },
+    },
+    {
+      id: 'nordic',
+      name: '北欧海雾',
+      desc: '清冷冰雾蓝',
+      light: {
+        '--stage-bg': '#f4f7fb', '--bg': '#eaf0f7', '--panel': '#fbfdff',
+        '--card': '#ffffff', '--card-hover': '#f1f5fa',
+        '--border': '#d7e0ec', '--border-soft': '#e5ecf5',
+        '--deep': '#ffffff', '--s1': '#e6edf6', '--s2': '#f1f5fb', '--s3': '#ffffff',
+        '--s4': '#e1e9f3', '--s5': '#d6e1ee', '--hover': '#dce5f0', '--hover-2': '#cedae8',
+        '--edge': '#dce4ef', '--edge-2': '#ced9e8', '--edge-3': '#bfcde0', '--edge-4': '#b0c1d7', '--edge-5': '#a0b4ce',
+        '--text': '#162030', '--text-1': '#0d1420', '--text-2': '#43536b', '--text-2b': '#53647d',
+        '--text-3': '#6b7d96', '--text-4': '#8b9cb3', '--text-5': '#5d6f87', '--muted': '#9aa9bd',
+        '--agent': '#3568d4', '--accent-2': '#2854b5', '--accent-3': '#5482e5',
+      },
+      dark: {
+        '--stage-bg': '#0b0e14', '--bg': '#10151f', '--panel': '#161d2b',
+        '--card': '#1c2536', '--card-hover': '#232e42',
+        '--border': '#2a364d', '--border-soft': '#202a3d',
+        '--deep': '#0d111a', '--s1': '#141b28', '--s2': '#1a2333', '--s3': '#202b3e',
+        '--s4': '#27344a', '--s5': '#2f3d56', '--hover': '#2a374f', '--hover-2': '#364663',
+        '--edge': '#202a3d', '--edge-2': '#2c3952', '--edge-3': '#354461', '--edge-4': '#3f5070', '--edge-5': '#495c80',
+        '--text': '#e5ecf7', '--text-1': '#f4f8ff', '--text-2': '#97a7c2', '--text-2b': '#8495b0',
+        '--text-3': '#667794', '--text-4': '#4b5b75', '--text-5': '#586985', '--muted': '#4b5b75',
+        '--agent': '#6ca0ff', '--accent-2': '#8db6ff', '--accent-3': '#b5d0ff',
+      },
+    },
+    {
+      id: 'rose',
+      name: '暮霭玫瑰',
+      desc: '柔粉 · 梅子红',
+      light: {
+        '--stage-bg': '#faf5f7', '--bg': '#f4ebee', '--panel': '#fffcfd',
+        '--card': '#ffffff', '--card-hover': '#f9f1f4',
+        '--border': '#e8d7dd', '--border-soft': '#f1e5e9',
+        '--deep': '#ffffff', '--s1': '#f0e4e8', '--s2': '#f8f0f3', '--s3': '#ffffff',
+        '--s4': '#ecdfe4', '--s5': '#e4d3da', '--hover': '#e8d9df', '--hover-2': '#decbd3',
+        '--edge': '#ebdce1', '--edge-2': '#e2ced6', '--edge-3': '#d6bec7', '--edge-4': '#c9aeb8', '--edge-5': '#bc9ea9',
+        '--text': '#281b20', '--text-1': '#1a1014', '--text-2': '#5c464f', '--text-2b': '#6e5660',
+        '--text-3': '#8a707a', '--text-4': '#a68d97', '--text-5': '#7a616b', '--muted': '#b39ba4',
+        '--agent': '#b8476e', '--accent-2': '#9c365a', '--accent-3': '#d16288',
+      },
+      dark: {
+        '--stage-bg': '#110c0e', '--bg': '#181114', '--panel': '#21181c',
+        '--card': '#291e23', '--card-hover': '#33262c',
+        '--border': '#403037', '--border-soft': '#31242a',
+        '--deep': '#130e10', '--s1': '#1d1519', '--s2': '#241a1f', '--s3': '#2c2026',
+        '--s4': '#36272e', '--s5': '#3f2e36', '--hover': '#3a2b32', '--hover-2': '#4a3740',
+        '--edge': '#31242a', '--edge-2': '#423139', '--edge-3': '#4d3a43', '--edge-4': '#59434d', '--edge-5': '#664d58',
+        '--text': '#f3e8ec', '--text-1': '#fcf4f7', '--text-2': '#b89ea8', '--text-2b': '#a68b95',
+        '--text-3': '#856b75', '--text-4': '#664f58', '--text-5': '#755d66', '--muted': '#664f58',
+        '--agent': '#e8789e', '--accent-2': '#f298b6', '--accent-3': '#f8bfd2',
+      },
+    },
+    {
+      id: 'amber',
+      name: '暖阳琥珀',
+      desc: '柔杏 · 焦糖金',
+      light: {
+        '--stage-bg': '#faf6f0', '--bg': '#f3ece1', '--panel': '#fffdf9',
+        '--card': '#ffffff', '--card-hover': '#f8f2e8',
+        '--border': '#e6dac8', '--border-soft': '#efe6d8',
+        '--deep': '#ffffff', '--s1': '#eee5d7', '--s2': '#f7f1e6', '--s3': '#ffffff',
+        '--s4': '#eae0cf', '--s5': '#e2d5c0', '--hover': '#e6dac7', '--hover-2': '#dbccb4',
+        '--edge': '#e9decb', '--edge-2': '#dfd1bc', '--edge-3': '#d3c2a9', '--edge-4': '#c6b397', '--edge-5': '#b9a384',
+        '--text': '#272017', '--text-1': '#18130d', '--text-2': '#5b4d3c', '--text-2b': '#6d5e4b',
+        '--text-3': '#887763', '--text-4': '#a49480', '--text-5': '#786855', '--muted': '#b2a390',
+        '--agent': '#b86512', '--accent-2': '#9a520b', '--accent-3': '#d47f2a',
+      },
+      dark: {
+        '--stage-bg': '#100d0a', '--bg': '#17130f', '--panel': '#201a15',
+        '--card': '#28211a', '--card-hover': '#312921',
+        '--border': '#3e3329', '--border-soft': '#2f271f',
+        '--deep': '#120f0b', '--s1': '#1c1712', '--s2': '#231d17', '--s3': '#2b241d',
+        '--s4': '#342c23', '--s5': '#3d3329', '--hover': '#382f26', '--hover-2': '#473c31',
+        '--edge': '#2f271f', '--edge-2': '#40352a', '--edge-3': '#4b3e31', '--edge-4': '#574839', '--edge-5': '#635241',
+        '--text': '#f2eadf', '--text-1': '#fbf6ee', '--text-2': '#b6a693', '--text-2b': '#a49480',
+        '--text-3': '#827362', '--text-4': '#635648', '--text-5': '#736454', '--muted': '#635648',
+        '--agent': '#f0a63a', '--accent-2': '#f5bc64', '--accent-3': '#fad496',
+      },
+    },
+  ];
+
+  const RADIUS_PRESETS = {
+    sharp:  { '--r-ctl': '4px', '--r-card': '7px',  '--r-panel': '9px' },
+    normal: { '--r-ctl': '6px', '--r-card': '10px', '--r-panel': '12px' },
+    soft:   { '--r-ctl': '9px', '--r-card': '14px', '--r-panel': '16px' },
+  };
+
+  const FX_PRESETS = {
+    snappy: {
+      '--fx-touch-size': '28px', '--fx-touch-dur': '380ms',
+      '--fx-ring-size': '38px',  '--fx-ring-dur': '480ms',
+      '--fx-box-dur': '560ms',   '--fx-chip-dur': '1100ms',
+    },
+    normal: {
+      '--fx-touch-size': '34px', '--fx-touch-dur': '550ms',
+      '--fx-ring-size': '46px',  '--fx-ring-dur': '720ms',
+      '--fx-box-dur': '820ms',   '--fx-chip-dur': '1600ms',
+    },
+    vivid: {
+      '--fx-touch-size': '44px', '--fx-touch-dur': '720ms',
+      '--fx-ring-size': '58px',  '--fx-ring-dur': '960ms',
+      '--fx-box-dur': '1080ms',  '--fx-chip-dur': '2100ms',
+    },
+  };
+
+  let curPreset = PRESETS[0];
+  let editMode = 'light';
+  let curRadius = 'normal';
+  let curFx = 'normal';
+  let draft = {
+    light: Object.assign({}, curPreset.light),
+    dark: Object.assign({}, curPreset.dark),
+  };
+
+  function say(text, kind) {
+    const el = document.getElementById('msg');
+    el.textContent = text;
+    el.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function syncColorInputs() {
+    const set = draft[editMode];
+    document.querySelectorAll('input[data-token]').forEach((inp) => {
+      const k = inp.getAttribute('data-token');
+      inp.setAttribute('aria-label', inp.closest('.c-row').querySelector('label').textContent);
+      const v = set[k] || '#888888';
+      inp.value = v;
+      const hx = document.querySelector('[data-hex="' + k + '"]');
+      if (hx) hx.textContent = v;
+    });
+  }
+
+  function pickPreset(p) {
+    curPreset = p;
+    draft = {
+      light: Object.assign({}, p.light),
+      dark: Object.assign({}, p.dark),
+    };
+    document.getElementById('pickedName').textContent = p.name;
+    document.querySelectorAll('.preset').forEach((el) => {
+      el.classList.toggle('on', el.getAttribute('data-id') === p.id);
+    });
+    syncColorInputs();
+  }
+
+  function renderPresets() {
+    const grid = document.getElementById('presetGrid');
+    grid.innerHTML = '';
+    PRESETS.forEach((p) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset' + (p.id === curPreset.id ? ' on' : '');
+      btn.setAttribute('data-id', p.id);
+      btn.innerHTML =
+        '<div class="swatches">' +
+          '<div class="sw-half" style="background:' + p.light['--bg'] + '"><span class="sw-dot" style="background:' + p.light['--agent'] + '"></span></div>' +
+          '<div class="sw-half" style="background:' + p.dark['--bg'] + '"><span class="sw-dot" style="background:' + p.dark['--agent'] + '"></span></div>' +
+        '</div>' +
+        '<div class="p-name">' + p.name + '</div>' +
+        '<div class="p-desc">' + p.desc + '</div>';
+      btn.addEventListener('click', () => pickPreset(p));
+      grid.appendChild(btn);
+    });
+  }
+
+  document.querySelectorAll('#editModeSeg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      editMode = b.getAttribute('data-mode');
+      document.querySelectorAll('#editModeSeg button').forEach((x) => x.classList.toggle('on', x === b));
+      syncColorInputs();
+    });
+  });
+
+  document.querySelectorAll('#radiusSeg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      curRadius = b.getAttribute('data-val');
+      document.querySelectorAll('#radiusSeg button').forEach((x) => x.classList.toggle('on', x === b));
+    });
+  });
+
+  document.querySelectorAll('#fxSeg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      curFx = b.getAttribute('data-val');
+      document.querySelectorAll('#fxSeg button').forEach((x) => x.classList.toggle('on', x === b));
+    });
+  });
+
+  document.querySelectorAll('input[data-token]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const k = inp.getAttribute('data-token');
+      draft[editMode][k] = inp.value;
+      // 面板背景改了时顺手对齐卡片底，避免微调后局部色块割裂
+      if (k === '--panel') draft[editMode]['--card'] = inp.value;
+      const hx = document.querySelector('[data-hex="' + k + '"]');
+      if (hx) hx.textContent = inp.value;
+    });
+  });
+
+  const apply = document.getElementById('apply');
+  const reset = document.getElementById('reset');
+  const wrap = document.querySelector('.wrap');
+  function busy(on) {
+    wrap.inert = on;
+    apply.disabled = reset.disabled = on;
+  }
+  function restore(pack) {
+    pickPreset(PRESETS.find(p => p.name === pack?.name) || PRESETS[0]);
+    for (const mode of ['light','dark']) {
+      if (pack?.[mode]) Object.assign(draft[mode], pack[mode]);
+    }
+    const find = presets => Object.keys(presets).find(key =>
+      Object.entries(presets[key]).every(([k,v]) => draft.light[k] === v)) || 'normal';
+    curRadius = find(RADIUS_PRESETS);
+    curFx = find(FX_PRESETS);
+    for (const [id, value] of [['radiusSeg',curRadius],['fxSeg',curFx]]) {
+      document.querySelectorAll('#' + id + ' button').forEach(b => b.classList.toggle('on', b.dataset.val === value));
+    }
+    syncColorInputs();
+  }
+
+  apply.addEventListener('click', async () => {
+    busy(true);
+    try {
+      const shared = Object.assign({}, RADIUS_PRESETS[curRadius], FX_PRESETS[curFx]);
+      const payload = {
+        name: curPreset.name,
+        tokens: {
+          light: Object.assign({}, draft.light, shared),
+          dark: Object.assign({}, draft.dark, shared),
+        },
+      };
+      const res = await call('theme.apply', payload);
+      if (res && res.rejected && res.rejected.length) {
+        say('已应用 ' + res.applied + ' 项，被拒：' + res.rejected.join('；'), 'err');
+      } else {
+        say('已应用「' + curPreset.name + '」（' + ((res && res.applied) || 0) + ' 项，深浅双模式已同步）。', 'ok');
+      }
+    } catch (e) {
+      say('应用失败：' + e.message, 'err');
+    } finally { busy(false); }
+  });
+
+  reset.addEventListener('click', async () => {
+    busy(true);
+    try {
+      await call('theme.reset', {});
+      restore(null);
+      document.querySelectorAll('.preset').forEach(b => b.classList.remove('on'));
+      document.getElementById('pickedName').textContent = '默认外观';
+      say('已恢复 Qgenie 默认外观。', 'ok');
+    } catch (e) {
+      say('恢复失败：' + e.message, 'err');
+    } finally { busy(false); }
+  });
+
+  renderPresets();
+  syncColorInputs();
+  busy(true);
+  call('theme.current').then(pack => {
+    if (!pack) return;
+    restore(pack);
+    say('正在使用「' + curPreset.name + '」，可继续微调。', 'ok');
+  }).catch(e => say('读取当前主题失败：' + e.message, 'err')).finally(() => busy(false));
+</script>
+</body>
+</html>

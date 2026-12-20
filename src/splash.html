@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Qgenie</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent !important;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .qgenie-icon {
+    display: block;
+    width: 84px;
+    height: 84px;
+    animation: qgenieBlink 1.15s ease-in-out infinite;
+    will-change: opacity, transform;
+  }
+  @keyframes qgenieBlink {
+    0%, 100% {
+      opacity: .52;
+      transform: scale(.94);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.02);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .qgenie-icon {
+      animation: none;
+      opacity: 1;
+    }
+  }
+</style>
+</head>
+<body>
+  <img class="qgenie-icon" src="logo.png" alt="Qgenie" draggable="false">
+</body>
+</html>

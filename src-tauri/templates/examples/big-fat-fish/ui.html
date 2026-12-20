@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--panel:#111113;--card:#19191c;--s2:#26262b;--border:#303035;--text:#f4f4f5;--text-2:#b0b0ba;--text-3:#9999a3;--accent:#83c7f9;--sea:#17364d}
+:root[data-theme=light]{color-scheme:light;--panel:#fff;--card:#f7f8fa;--s2:#edefF2;--border:#e4e5e9;--text:#22242a;--text-2:#545761;--text-3:#70747d;--accent:#1269a6;--sea:#e1f1fe}
+*{box-sizing:border-box;scrollbar-width:thin}
+body{margin:0;background:var(--panel);color:var(--text);font:13px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;overflow-wrap:anywhere}
+button,input,select{font:inherit;color:inherit;border:0;background:none}
+button,summary,select,input[type=checkbox]{cursor:pointer}
+button{padding:0;transition:background .15s,color .15s,transform .15s}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{display:flex;flex-direction:column;max-width:916px;padding:clamp(12px,3vw,30px);margin:auto}
+.hero,.name,.actions,.tabs,.row,footer,label,.mode-card,.sec-h,.diary-head,.reports{display:flex;align-items:center;gap:10px}
+.hero{gap:18px;margin-bottom:14px}
+.portrait{position:relative;flex:none;width:82px;height:90px;border-radius:22px;background:linear-gradient(150deg,var(--sea),var(--card))}
+#heroImg{width:100%;height:78px;object-fit:contain;padding:3px}
+#viewSw{position:absolute;bottom:0;display:flex;justify-content:center;width:100%}
+#viewSw button{width:17px;height:18px;display:grid;place-items:center}
+#viewSw button:after{content:"";height:4px;width:4px;border-radius:4px;background:var(--text-3);transition:width .16s}
+#viewSw .on:after{width:12px;background:var(--accent)}
+.identity{flex:1;min-width:0}
+.name{flex-wrap:wrap;gap:4px 10px;font-size:12px;color:var(--text-3)}
+h1,h2{color:var(--text);font-weight:600;margin:0}
+h1{font-size:18px}
+h2,.sec-h{font-size:14px;font-weight:600;margin-bottom:8px}
+#idlePill{border-left:1px solid var(--border);padding-left:10px}
+#heroSay{color:var(--text-2);margin-top:4px}
+.actions{gap:6px;flex-wrap:wrap}
+.btn,input:not([type=checkbox]),select,.unit{padding:5px 12px;border:1px solid var(--border);background:var(--panel);border-radius:8px;min-height:32px}
+.btn:hover,select:hover{background:var(--s2)}
+.btn.pri{background:var(--text);color:var(--panel);border-color:transparent;font-weight:600}
+.btn.pri:hover{opacity:.85}
+.link{color:var(--text-2);font-size:12px}
+.link:hover,.tab:hover,#modeClock,.wish-solved,.life-list span{color:var(--accent)}
+.tabs{gap:26px;border-bottom:1px solid var(--border)}
+.tab{padding:11px 0;color:var(--text-2);position:relative}
+.tab.on{font-weight:600;color:var(--text)}
+.wrap:has(#pane-memory.on) .mode-card{display:none}
+.tab.on:after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--accent);border-radius:3px}
+.pane{display:none;order:2}
+.pane.on{display:block;animation:enter .18s ease-out}
+@keyframes enter{from{opacity:.4;transform:translateY(3px)}}
+.mode-card,.row,label,.sec-h{justify-content:space-between}
+.mode-card{margin-top:18px;padding:12px 16px;background:var(--card);border-radius:12px}
+.mode-choices{display:flex;padding:3px;background:var(--s2);border-radius:9px;flex:none}
+.mode-choices button{padding:5px 13px;font-size:12px;color:var(--text-2);border-radius:7px}
+.mode-choices [aria-pressed=true]{background:var(--panel);color:var(--text);box-shadow:0 1px 3px #0001}
+small,#dirty,.diary-foot,.diary-time,.reports,.empty,.polaroid span{font-size:12px;color:var(--text-3)}
+small{display:block}
+.reports{order:1;flex-wrap:wrap}
+.reports>*:not(:empty){margin-top:8px}
+.groups,#pane-memory.on{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:24px}
+label,.row{min-height:54px;border-bottom:1px solid var(--border)}
+select{width:142px;max-width:62%}
+.unit{display:flex;align-items:center;gap:5px;width:106px;color:var(--text-2)}
+.unit input[type=number]{width:100%;min-width:0;min-height:0;color:var(--text);padding:0;border:0}
+input[type=checkbox]{appearance:none;position:relative;width:34px;height:20px;margin:0;border-radius:12px;background:var(--text-3);transition:background .16s}
+input[type=checkbox]:checked{background:#247aca}
+input[type=checkbox]:before{content:"";position:absolute;inset:3px auto auto 3px;width:14px;height:14px;border-radius:50%;background:white;transition:transform .16s}
+input[type=checkbox]:checked:before{transform:translateX(14px)}
+#pane-prefs details{margin-top:18px;color:var(--text-2)}
+.allowed{border:0;flex-wrap:wrap;margin:8px 0}
+#fAllowed{flex:1;min-width:min(100%,240px)}
+footer{justify-content:flex-end;padding:14px 0;background:var(--panel)}
+#statusLine:not(:empty){position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:8px 14px;background:var(--text);color:var(--panel);border-radius:9px;font-size:12px;pointer-events:none}
+.vitals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px;margin:22px 0;color:var(--text-2);font-size:12px}
+.vitals b{float:right;color:var(--text);font-weight:500}
+.vitals div,.heat{position:relative;border-radius:3px;background:linear-gradient(var(--s2),var(--s2)) bottom/100% 4px no-repeat;padding-bottom:10px}
+.vitals i,.heat i{position:absolute;bottom:0;left:0;height:4px;background:var(--accent);border-radius:4px;transition:width .25s}
+.heat{width:60px}
+.life-list,.mem-ul{list-style:none;padding:0;margin:0}
+.life-list li{display:grid;grid-template-columns:1fr auto;gap:4px 10px}
+.life-list li,.mem-ul li{padding:9px 0;border-bottom:1px solid var(--border)}
+.life-list small{grid-column:1/-1}
+.mem-ul li,.life-list span,.wish-solved{font-size:12px;color:var(--text-2)}
+.empty{text-align:center;padding:40px 0}
+.diary-card{display:flex;gap:16px;padding:16px 0;border-top:1px solid var(--border)}
+.diary-body{flex:1;min-width:0}
+.diary-title{font-weight:600}
+.diary-time{margin-left:auto;flex:none}
+.diary-txt{margin:7px 0;color:var(--text-2)}
+.polaroid{width:80px;cursor:zoom-in}
+.polaroid img{display:block;width:100%;height:96px;object-fit:cover;border-radius:9px}
+.shot-modal{display:none;position:fixed;inset:0;background:#000a;z-index:5;place-items:center;cursor:zoom-out}
+.shot-modal.show{display:grid}
+.shot-modal img{max-width:94vw;max-height:94vh}
+dialog{width:min(440px,92vw);background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:14px}
+dialog::backdrop{background:#0006}
+dialog header{display:flex;align-items:center;justify-content:space-between}
+dialog p,#traceRows{color:var(--text-2);font-size:12px}
+#traceRows details{padding:8px 0;border-top:1px solid var(--border)}
+@media(max-width:700px){
+  .hero{flex-wrap:wrap;gap:12px}.actions{width:100%}.actions button{flex:1;white-space:nowrap;padding:5px}
+  .groups,#pane-memory.on{grid-template-columns:1fr;gap:18px}
+}
+@media(max-width:460px){
+  .mode-card{align-items:stretch;flex-direction:column}.mode-choices button{flex:1}
+  .vitals{grid-template-columns:1fr 1fr;gap:10px}.portrait{width:64px;height:76px}#heroImg{height:64px}
+  .tabs{gap:19px}.diary-head{flex-wrap:wrap}.diary-time{margin-left:0}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="hero">
+      <div class="portrait">
+        <img id="heroImg" src="assets/fish_front.png" alt="大肥鱼">
+        <div id="viewSw" aria-label="立绘视角">
+          <button class="on" data-v="front" aria-label="正面"></button>
+          <button data-v="side" aria-label="侧面"></button>
+          <button data-v="back" aria-label="背面"></button>
+        </div>
+      </div>
+      <div class="identity">
+        <div class="name"><h1>大肥鱼</h1><span id="weightPill"></span><span id="idlePill"></span></div>
+        <div id="heroSay"></div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="btnFeed">喂食</button>
+        <button class="btn" id="btnPet">摸摸头</button>
+        <button class="btn" id="btnThink">想一想</button>
+        <button class="btn pri" id="btnExplore">放风</button>
+      </div>
+    </header>
+    <div class="tabs">
+      <button class="tab on" data-tab="diary">手账</button>
+      <button class="tab" data-tab="memory">记忆与心愿</button>
+      <button class="tab" data-tab="prefs">设置</button>
+    </div>
+    <div class="reports" role="status">
+      <span id="tripReport"></span>
+      <button class="btn" id="btnRetryDiary" style="display:none">重写手账</button>
+      <button class="btn" id="tripBudget" hidden>调整限额</button>
+    </div>
+    <div class="pane on" id="pane-diary">
+      <div class="vitals">
+        <div>心情 <b id="vMood"></b><i id="bMood"></i></div>
+        <div>好奇心 <b id="vCur"></b><i id="bCur"></i></div>
+        <div>饱腹度 <b id="vFull"></b><i id="bFull"></i></div>
+        <div>亲密度 <b id="vAff"></b><i id="bAff"></i></div>
+      </div>
+      <div class="diary-list" id="diaryList"></div>
+    </div>
+
+    <div class="pane" id="pane-memory">
+      <div class="sec">
+        <div class="sec-h">最近着迷的事</div>
+        <ul class="life-list" id="interestList"></ul>
+      </div>
+      <div class="sec">
+        <div class="sec-h">还想弄明白</div>
+        <ul class="life-list" id="wishList"></ul>
+      </div>
+      <div class="sec">
+        <div class="sec-h">
+          <span>长期记忆</span>
+          <button class="btn" id="btnReflect" type="button" >整理</button>
+        </div>
+        <ul class="mem-ul" id="reflList"></ul>
+      </div>
+      <div class="sec">
+        <div class="sec-h">最近的经历</div>
+        <small id="lastDec"></small>
+        <ul class="mem-ul" id="memList"></ul>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-prefs">
+      <div class="groups">
+        <section>
+          <h2>个性与舞台</h2>
+          <label>性格<select id="fPersona">
+            <option value="curious">好奇小吃货</option>
+            <option value="tsundere">傲娇小吐槽</option>
+            <option value="philosopher">深海哲学家</option>
+            <option value="shy">软萌小社恐</option>
+          </select></label>
+          <label>动效<select id="fMotion">
+            <option value="gentle">全舞台漫游</option>
+            <option value="calm">原地呼吸</option>
+            <option value="still">静态立绘</option>
+          </select></label>
+          <label>立绘大小<span class="unit"><input id="fScale" type="number" min="60" max="150" step="1" value="100" required>%</span></label>
+          <div class="row">
+            <button type="button" class="btn" id="toggleFish" title="隐藏后仍可自主活动" disabled>读取中…</button>
+            <button type="button" class="link" id="resetPosition">恢复位置</button>
+          </div>
+          <small id="visibilityHint"></small><small id="positionHint"></small>
+        </section>
+        <section>
+          <h2>自主活动</h2>
+          <label>自主思考<input id="fAutoThink" type="checkbox" checked></label>
+          <label>默认闲置时长<span class="unit"><input id="fIdleSec" type="number" min="30" max="1800" step="1" value="180" required>秒</span></label>
+          <div class="row">预算与权限<button class="btn" type="button" id="btnBudget">管理</button></div>
+          <small id="budgetHint"></small>
+        </section>
+      </div>
+      <details>
+        <summary>更多设置</summary>
+        <label class="allowed">允许访问的应用<input id="fAllowed" type="text" placeholder="包名用逗号分隔，留空不额外限制"></label>
+        <button class="link" id="btnTrace" type="button" aria-haspopup="dialog">放风诊断</button>
+      </details>
+      <footer><span id="dirty"></span><button class="btn pri" id="btnSavePrefs" type="button">保存设置</button></footer>
+    </div>
+    <section class="mode-card">
+      <div><strong>放风模式</strong> <span id="modeClock"></span><small id="modeHint"></small></div>
+      <div class="mode-choices" role="group" aria-label="放风模式">
+        <button aria-pressed="false" id="modePet">桌宠</button>
+        <button aria-pressed="true" id="modeNormal">默认</button>
+        <button aria-pressed="false" id="modeExplore" title="探索十分钟，模型用量会增加">探索 10 分钟</button>
+      </div>
+    </section>
+    <div id="statusLine" role="status"></div>
+  </main>
+
+  <dialog id="traceDialog" aria-labelledby="traceTitle">
+    <header><strong id="traceTitle">放风诊断</strong><button type="button" class="btn" id="traceClose">关闭</button></header>
+    <p>仅本机保存最近 10 次放风记录。</p>
+    <button type="button" class="btn pri" id="traceShow">确认查看</button>
+    <div id="traceRows" aria-live="polite"></div>
+  </dialog>
+  <div class="shot-modal" id="shotModal"><img id="shotBig" alt="拍立得大图"></div>
+
+<script>
+  let seq = 0;
+  const waiting = new Map();
+  const SNACKS = ['香酥小鱼干', '海苔饭团', '蓝莓布丁', '深海虾饺', '草莓奶冻'];
+  let snackIdx = 0;
+
+  const $ = (id) => document.getElementById(id);
+
+  let picked = false, statusTimer, revision = 0;
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (e.source !== parent || !d || d.__qgenie !== 1) return;
+    if (d.type === 'stage' && d.data) {
+      document.documentElement.dataset.theme = d.data.theme === 'light' ? 'light' : 'dark';
+      if (!picked && d.data.surface) {
+        document.querySelector(d.data.surface==='settings' ? '[data-tab=prefs]' : '[data-tab=diary]').click();
+      }
+    }
+    if (d.type === 'stage' && typeof d.data?.overlay_visible === 'boolean') {
+      paintVisibility(d.data.overlay_visible);
+    }
+    if (d.type === 'reply') {
+      const w = waiting.get(d.id);
+      if (!w) return;
+      waiting.delete(d.id);
+      d.ok ? w.resolve(d.data) : w.reject(new Error(d.error || '调用失败'));
+    }
+  });
+
+  function call(method, args, timeoutMs = 12000) {
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      parent.postMessage({ __qgenie: 1, type: 'call', id, method, args: args || {} }, '*');
+      setTimeout(() => {
+        if (waiting.has(id)) {
+          waiting.delete(id);
+          reject(new Error('请求超时'));
+        }
+      }, timeoutMs);
+    });
+  }
+
+  function esc(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function fmtTime(ts) {
+    const d = new Date(ts || Date.now());
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function setStatus(msg) {
+    clearTimeout(statusTimer);
+    $('statusLine').textContent = msg || '';
+    statusTimer = setTimeout(()=>$('statusLine').textContent='',3500);
+  }
+
+  let modeUntil = 0, pet = false, autoEnabled = true, switching = false, prefsDirty = false;
+  function paintMode() {
+    const secs = Math.max(0, Math.ceil((modeUntil - Date.now()) / 1000));
+    $('modeClock').textContent = secs ? '剩余 ' + String(Math.floor(secs / 60)).padStart(2,'0') + ':' + String(secs % 60).padStart(2,'0') : '';
+    $('modePet').setAttribute('aria-pressed', String(!secs && pet));
+    $('modeNormal').setAttribute('aria-pressed', String(!secs && !pet));
+    $('modeExplore').setAttribute('aria-pressed', String(!!secs));
+    $('modeHint').textContent = !autoEnabled ? '自主思考已关闭，仅手动放风' :
+      secs ? (pet ? '结束后回到桌宠模式' : '闲置 15 秒后出发') : pet ? '仅手动放风' : '闲置时自动放风';
+    $('modeExplore').disabled = !autoEnabled && !secs;
+  }
+  async function setMode(enable, nextPet = false) {
+    if (switching || (enable === (modeUntil > Date.now()) && (enable || pet === nextPet))) return;
+    switching = true;
+    try {
+      const data = await call('fish.mode', { enable, pet:nextPet });
+      if (!enable) pet = nextPet;
+      modeUntil = data.mode_until || 0;
+      paintMode();
+      setStatus('');
+    } catch (e) {
+      setStatus('切换失败：' + e.message);
+    } finally {
+      switching = false;
+      refresh();
+    }
+  }
+  $('modePet').onclick = () => setMode(false, true);
+  $('modeNormal').onclick = () => setMode(false);
+  $('modeExplore').onclick = () => setMode(true);
+  setInterval(paintMode, 1000);
+  $('pane-prefs').addEventListener('input', () => { revision++; prefsDirty = true; $('dirty').textContent='尚未保存'; });
+
+  function renderState(st) {
+    if (!st) return;
+    if (!switching) modeUntil = st.mode_until || 0;
+    if (!switching) pet = st.prefs?.auto_explore === false;
+    autoEnabled = st.prefs?.auto_think !== false;
+    paintMode();
+    $('tripReport').textContent = st.report || '';
+    $('tripBudget').hidden = !st.quota_limited;
+    $('btnRetryDiary').style.display = st.pending_count ? '' : 'none';
+    $('btnRetryDiary').textContent = '重写手账（待写 ' + (st.pending_count || 0) + ' 篇）';
+    $('btnRetryDiary').disabled = $('btnReflect').disabled = !!(st.trip_busy || st.thinking);
+    $('btnExplore').disabled = $('btnThink').disabled = !!(st.trip_busy || st.thinking);
+    const v = st.vitals || {};
+    $('weightPill').textContent = `${Math.round(v.weight_g || 520)}g`;
+    $('heroSay').textContent = st.bubble || (st.thinking ? '正在想事情…' :
+      st.mood_tag==='sleepy' ? '在角落打个盹，睡醒再去逛～' : '在这里陪你呀～');
+
+    const pairs = [
+      ['vMood', 'bMood', v.mood],
+      ['vCur', 'bCur', v.curiosity],
+      ['vFull', 'bFull', v.fullness],
+      ['vAff', 'bAff', v.affinity],
+    ];
+    for (const [vid, bid, val] of pairs) {
+      const n = Math.max(0, Math.min(100, Math.round(Number(val) || 0)));
+      $(vid).textContent = n + '%';
+      $(bid).style.width = n + '%';
+    }
+
+    if (!st.serial) {
+      $('idlePill').textContent = '未连接设备';
+    } else if (st.exploring) {
+      $('idlePill').textContent = '放风中';
+    } else if (st.idle) {
+      $('idlePill').textContent = st.idle.user_active ? '陪伴中' : st.mood_tag==='sleepy' ? '休息中' : '空闲';
+    } else {
+      $('idlePill').textContent = '已连接';
+    }
+
+    // 拍立得日记列表
+    const diaries = st.diaries || [];
+    const dl = $('diaryList');
+    if (!diaries.length) {
+      dl.innerHTML = '<div class="empty">放风后的见闻会记在这里</div>';
+    } else {
+      dl.innerHTML = diaries.map((d, i) => {
+        const shot = d.screenshot_b64
+          ? `<button type="button" class="polaroid" data-shot="${i}"><img src="data:image/png;base64,${d.screenshot_b64}" alt="纪念照"><span>${esc(d.app || '手机漫游')}</span></button>`
+          : '';
+        const trail = (d.actions && d.actions.length) ? `足迹：${d.actions.join(' → ')}` : (d.app ? `经过：${d.app}` : '');
+        return `<div class="diary-card">
+          <div class="diary-body">
+            <div class="diary-head">
+              <span>${esc(d.emoji || '🐳')}</span>
+              <span class="diary-title">${esc(d.title || '今日小记')}</span>
+              <span class="diary-time">${fmtTime(d.ts)}</span>
+            </div>
+            ${d.fulfilled ? '<div class="wish-solved">✓ 心愿达成 · '+esc(d.fulfilled)+'</div>' : ''}
+            <div class="diary-txt">${esc(d.body)}</div>
+            <div class="diary-foot">${esc(trail)}</div>
+          </div>
+          ${shot}
+        </div>`;
+      }).join('');
+      dl.querySelectorAll('.polaroid').forEach((el) => {
+        el.addEventListener('click', () => {
+          const idx = Number(el.dataset.shot);
+          const item = diaries[idx];
+          if (item && item.screenshot_b64) {
+            $('shotBig').src = 'data:image/png;base64,' + item.screenshot_b64;
+            $('shotModal').classList.add('show');
+          }
+        });
+      });
+    }
+
+    // 三层记忆
+    $('interestList').innerHTML = (st.interests || []).map(i =>
+      '<li><b>'+esc(i.name)+'</b><div class="heat" aria-hidden="true"><i style="width:'+Math.min(100,Number(i.heat)||0)+'%"></i></div><small>'+
+      esc(i.clue)+'</small></li>').join('') || '<li><small>多逛几次，就知道我喜欢什么啦。</small></li>';
+    $('wishList').innerHTML = (st.wishes || []).map(w => {
+      const status = w.pending ? '待整理' : w.next>Date.now() && w.misses ? '稍后再试' : w.clue ? '有线索' : '想去看看';
+      const source = [w.source || w.pkg,w.object].filter(Boolean).join(' · ');
+      return '<li><b>'+esc(w.text)+'</b><span>'+status+'</span>'+(source ? '<small>'+esc(source)+'</small>' : '')+(w.clue ? '<small>上次发现 · '+esc(w.clue)+'</small>' : '')+'</li>';
+    }).join('') || '<li><small>暂时没有挂念的事。</small></li>';
+
+    const refls = st.reflections || [];
+    $('reflList').innerHTML = refls.length
+      ? refls.map((r) => `<li>${esc(r)}</li>`).join('')
+      : '<li style="color:var(--text-3)">还在慢慢认识你的习惯中…</li>';
+
+    $('lastDec').textContent = st.last_decision?.reason || '';
+    const mems = st.short_memory || [];
+    $('memList').innerHTML = mems.length
+      ? mems.map((m) => `<li><span style="color:var(--text-3);font-family:Consolas,monospace;">[${fmtTime(m.ts)}]</span> ${esc(m.text)}</li>`).join('')
+      : '<li style="color:var(--text-3)">暂无近期感知记录</li>';
+
+    // 定时刷新模式时不要冲掉尚未保存的偏好。
+    if (prefsDirty) return;
+    const p = st.prefs || {};
+    if (document.activeElement !== $('fPersona')) $('fPersona').value = p.persona || 'curious';
+    if (document.activeElement !== $('fMotion')) $('fMotion').value = p.motion_mode || 'gentle';
+    if (document.activeElement !== $('fScale')) $('fScale').value = p.sprite_scale || 100;
+    $('fAutoThink').checked = p.auto_think !== false;
+    if (document.activeElement !== $('fIdleSec')) $('fIdleSec').value = p.idle_trigger_sec || 180;
+    if (document.activeElement !== $('fAllowed')) $('fAllowed').value = p.allowed_apps || '';
+  }
+
+  async function refresh() {
+    try {
+      const st = await call('fish.state');
+      renderState(st);
+    } catch (e) {
+      setStatus('读取状态失败：' + e.message);
+    }
+  }
+
+  // 三视图预览切换
+  $('viewSw').querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $('viewSw').querySelectorAll('button').forEach((b) => b.classList.remove('on'));
+      btn.classList.add('on');
+      $('heroImg').src = 'assets/fish_' + btn.dataset.v + '.png';
+    });
+  });
+
+  const traceDialog = $('traceDialog');
+  let traceGeneration = 0;
+  function hideTrace() {
+    traceGeneration++;
+    $('traceRows').replaceChildren();
+    $('traceShow').hidden = false;
+    $('traceShow').disabled = false;
+    if (traceDialog.open) traceDialog.close();
+  }
+  $('btnTrace').onclick = () => {
+    hideTrace();
+    traceDialog.showModal();
+    $('traceClose').focus();
+  };
+  $('traceClose').onclick = hideTrace;
+  traceDialog.oncancel = hideTrace;
+  document.addEventListener('visibilitychange', () => { if (document.hidden) hideTrace(); });
+  window.addEventListener('pagehide',hideTrace);
+  window.addEventListener('blur', () => { if (traceDialog.open) hideTrace(); });
+  $('traceShow').onclick = async () => {
+    const gen = ++traceGeneration;
+    const box = $('traceRows');
+    $('traceShow').disabled = true;
+    try {
+      const logs = await call('fish.trip_trace', {confirm:true});
+      if (gen !== traceGeneration || !traceDialog.open) return;
+      $('traceShow').hidden = true;
+      const end = {goal:'完成目标',observed:'无可点条目，观察后结束',stalled:'操作重复，提前结束',done:'主动结束',unsafe:'没有安全路径',unavailable:'没有可用入口',
+        navigation_loop:'疑似导航绕圈',repeat:'重复见闻',blocked:'安全拦截',error:'请求失败',timeout:'时间已到',step_limit:'达到步数上限',
+        preempted:'已让位',busy:'设备忙',paused:'暂停',budget_exceeded:'额度不足',no_observation:'没有有效见闻',
+        expired:'模式已结束',no_device:'没有设备'};
+      const action = {tap:'点击',swipe:'滑动',search:'联网搜索',fetch:'阅读网页',wait:'等待',input:'填写搜索词',screen:'读屏',screenshot:'附图',open_app:'打开应用',back:'返回',done:'结束',none:'未收到有效动作'};
+      const result = {changed:'页面变化，未执行',executed:'已执行',requested:'已请求',reconsider:'首屏复核',done:'完成',failed:'执行失败',skipped:'未执行',stopped:'已中止'};
+      const issue = {query:'关键词不合规',index:'编号失效',empty:'无可读结果',network:'连接失败',timeout_web:'请求超时',
+        limited:'站点限制',duplicate:'已跳过重复请求',paused_web:'搜索暂停',cancelled:'已取消',web_error:'网页请求失败',
+        input_blocked:'未能安全填写',ambiguous:'目标不唯一或不可用',not_clickable:'控件不可点击'};
+      if (!logs.length) box.textContent = '还没有放风记录。';
+      for (const row of logs) {
+        const details = document.createElement('details');
+        const head = document.createElement('summary');
+        head.textContent = fmtTime(row.ts) + ' · ' + row.steps.length + ' 步 · ' + (end[row.reason] || '未完成');
+        details.appendChild(head);
+        const p=row.progress;
+        if (p && (p.seen || p.returns || p.misses)) {
+          const line=document.createElement('div');
+          line.className='step';
+          line.textContent=[p.seen && '采样页面 '+p.seen, p.returns && '返回 '+p.returns+' 次',
+            p.misses && '定位不明确 '+p.misses+' 次'].filter(Boolean).join(' · ');
+          details.appendChild(line);
+        }
+        for (const s of row.steps) {
+          const line = document.createElement('div');
+          line.className = 'step';
+          const why = s.issue==='ambiguous' && !s.clickable ? '无可点候选' :
+            s.issue==='ambiguous' && !s.image ? '未匹配当前编号' :
+            s.issue==='ambiguous' ? '附图未匹配唯一目标，改用编号' : issue[s.issue];
+          line.textContent = '第 ' + s.step + ' 步 · 控件 ' + s.raw + ' · 入表 ' + s.visible + ' · 可点 ' + s.clickable +
+            (s.image ? ' · 已附图' : '') + ' · ' + (action[s.action] || '未知') + '（' + (why || result[s.result] || '未完成') + '）';
+          details.appendChild(line);
+        }
+        box.appendChild(details);
+      }
+    } catch (_) {
+      if (gen !== traceGeneration) return;
+      box.textContent = '未能读取记录，请稍后重试。';
+      $('traceShow').disabled = false;
+    }
+  };
+
+  // 标签页切换
+  document.querySelectorAll('.tab').forEach((t) => {
+    t.addEventListener('click', () => {
+      picked = true;
+      if (t.dataset.tab==='diary') call('fish.mark_read').catch(()=>{});
+      hideTrace();
+      document.querySelectorAll('.tab').forEach((x) => x.classList.remove('on'));
+      document.querySelectorAll('.pane').forEach((x) => x.classList.remove('on'));
+      t.classList.add('on');
+      $('pane-' + t.dataset.tab).classList.add('on');
+    });
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') $('shotModal').classList.remove('show');
+  });
+  $('shotModal').addEventListener('click', () => $('shotModal').classList.remove('show'));
+
+  $('btnFeed').addEventListener('click', async () => {
+    const snack = SNACKS[snackIdx++ % SNACKS.length];
+    setStatus('正在投喂 ' + snack + '…');
+    try {
+      await call('fish.feed', { snack });
+      setStatus('已投喂「' + snack + '」～');
+      await refresh();
+    } catch (e) { setStatus('投喂失败：' + e.message); }
+  });
+
+  $('btnPet').addEventListener('click', async () => {
+    try {
+      await call('fish.pet');
+      setStatus('摸摸头');
+      await refresh();
+    } catch (e) { setStatus('互动失败：' + e.message); }
+  });
+
+  async function launchJob(method) {
+    $('btnExplore').disabled = $('btnThink').disabled = true;
+    try {
+      setStatus('');
+      const result = await call(method);
+      $('tripReport').textContent = result.message || '';
+      // 手动启动在后台执行，快速失败时尽快显示具体原因。
+      setTimeout(refresh, 900);
+    } catch (e) {
+      setStatus(e.message);
+    } finally {
+      $('btnExplore').disabled = $('btnThink').disabled = false;
+      await refresh();
+    }
+  }
+  $('btnThink').onclick = () => launchJob('fish.think_now');
+  $('btnExplore').onclick = () => launchJob('fish.explore_now');
+
+  $('btnReflect').onclick = () => launchJob('fish.reflect_now');
+  $('btnRetryDiary').onclick = () => launchJob('fish.retry_diary');
+
+  $('btnBudget').onclick = $('tripBudget').onclick = async () => {
+    $('btnBudget').disabled = $('tripBudget').disabled = true;
+    try {
+      const result = await call('agent.budget_dialog', {}, 300000);
+      if (result?.saved) {
+        $('budgetHint').textContent = '已更新';
+        await call('agent.budget_changed');
+        await refresh();
+      }
+    } catch (e) {
+      $('budgetHint').textContent = '限额设置异常，' + e.message;
+      setStatus($('budgetHint').textContent);
+    } finally {
+      $('btnBudget').disabled = $('tripBudget').disabled = false;
+    }
+  };
+
+  const toggleFish = $('toggleFish');
+  const visibilityHint = $('visibilityHint').textContent;
+  let fishVisible;
+  function paintVisibility(visible) {
+    if (visible === fishVisible) return;
+    fishVisible = visible;
+    toggleFish.textContent = visible ? '隐藏大肥鱼' : '显示大肥鱼';
+    toggleFish.disabled = false;
+  }
+
+  toggleFish.onclick = async () => {
+    toggleFish.disabled = true;
+    try {
+      const result = await call('overlay.set_visible', {visible: !fishVisible});
+      paintVisibility(result.visible);
+      $('visibilityHint').textContent = visibilityHint;
+    } catch (e) {
+      $('visibilityHint').textContent = '切换失败，' + e.message;
+    } finally {
+      toggleFish.disabled = false;
+    }
+  };
+
+  $('resetPosition').onclick = async () => {
+    $('resetPosition').disabled = true;
+    try {
+      await call('fish.position', {reset:true});
+      $('positionHint').textContent = '已恢复默认位置';
+    } catch (e) {
+      $('positionHint').textContent = '恢复失败，' + e.message;
+    } finally {
+      $('resetPosition').disabled = false;
+    }
+  };
+
+  $('btnSavePrefs').addEventListener('click', async () => {
+    if (!$('fScale').reportValidity() || !$('fIdleSec').reportValidity()) return;
+    if ($('btnSavePrefs').disabled) return;
+    $('btnSavePrefs').disabled = true;
+    const snapshot = revision;
+    try {
+      await call('fish.save_prefs', {
+        persona: $('fPersona').value,
+        motion_mode: $('fMotion').value,
+        sprite_scale: Number($('fScale').value) || 100,
+        auto_think: $('fAutoThink').checked,
+        idle_trigger_sec: Number($('fIdleSec').value) || 180,
+        allowed_apps: $('fAllowed').value,
+      });
+      if (snapshot !== revision) return;
+      prefsDirty = false;
+      $('dirty').textContent='';
+      setStatus('已保存');
+      await refresh();
+    } catch (e) {
+      setStatus('保存失败：' + e.message);
+    } finally { $('btnSavePrefs').disabled = false; }
+  });
+
+  refresh();
+  setInterval(refresh, 5000);
+</script>
+</body>
+</html>

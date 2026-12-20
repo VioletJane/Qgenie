@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>性能悬浮窗</title>
+<style>
+  :root {
+    --bg: #09090b; --card: #141417; --card2: #1c1c20;
+    --fg: #f4f4f5; --dim: #8c8c96; --line: rgba(255,255,255,.08);
+    --accent: #f4f4f5; --on-accent: #09090b;
+    --ok: #34d399; --info: #a1a1aa; --warn: #fbbf24; --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; padding: 14px 16px 16px;
+    background: var(--bg); color: var(--fg);
+    font: 12.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  .head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .head h1 { margin: 0; font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
+  .dev-tag {
+    margin-left: auto; font-size: 11px; color: var(--dim);
+    padding: 2px 9px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line);
+    font-family: "Cascadia Mono", Consolas, monospace;
+    max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+  .kpi {
+    padding: 10px 12px; border-radius: 16px;
+    background: radial-gradient(120% 100% at 0% 0%, rgba(255,255,255,.028), transparent 60%), var(--card);
+    border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .kpi-k { font-size: 10.5px; color: var(--dim); margin-bottom: 3px; }
+  .kpi-v { font-size: 18px; font-weight: 700; line-height: 1.15; }
+  .kpi-s { font-size: 10px; color: var(--dim); margin-top: 3px; }
+
+  .chart-card {
+    padding: 11px 13px; border-radius: 16px; margin-bottom: 10px;
+    background: var(--card); border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .chart-top { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-size: 11px; color: var(--dim); }
+  .lg { display: inline-flex; align-items: center; gap: 4px; }
+  .lg i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+  .chart-svg { width: 100%; height: 76px; display: block; }
+
+  .ctrl-card {
+    padding: 11px 13px; border-radius: 16px;
+    background: var(--card); border: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .ctrl-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ctrl-lbl { width: 72px; flex: none; font-size: 11.5px; color: var(--dim); }
+  .seg { display: inline-flex; border-radius: 999px; padding: 2px; gap: 2px; border: 1px solid var(--line); background: var(--bg); }
+  .seg button {
+    border: 0; border-radius: 999px; background: transparent;
+    color: var(--dim); padding: 4px 10px; font: inherit; font-size: 11px; cursor: pointer;
+    transition: background .18s, color .18s;
+  }
+  .seg button.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .seg button:hover:not(.on) { color: var(--fg); background: var(--card2); }
+
+  .slider-wrap { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 140px; }
+  input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .slider-v { width: 34px; text-align: right; font-size: 11px; color: var(--fg); font-family: "Cascadia Mono", Consolas, monospace; }
+
+  .foot-acts { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+  .hint { font-size: 11px; color: var(--dim); }
+  .btn {
+    height: 28px; padding: 0 13px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--card2); color: var(--fg); font: inherit; font-size: 11.5px;
+    transition: border-color .16s, background .16s, transform .14s cubic-bezier(.22,1,.36,1);
+  }
+  .btn:hover { border-color: rgba(255,255,255,.24); background: #26262c; }
+  .btn:active { transform: scale(.96); }
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>性能悬浮窗 · 监控面板</h1>
+    <span class="dev-tag" id="devTag">等待设备…</span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="kpi-k">画面帧率</div>
+      <div class="kpi-v" id="kFps" style="color:var(--ok)">--</div>
+      <div class="kpi-s" id="kFpsSub">均值 --</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-k">设备 CPU</div>
+      <div class="kpi-v" id="kCpu" style="color:var(--info)">--%</div>
+      <div class="kpi-s" id="kCpuSub">峰值 --%</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-k">运行内存</div>
+      <div class="kpi-v" id="kRam" style="color:#c4b5fd">--%</div>
+      <div class="kpi-s" id="kRamSub">-- / --</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-k">电量与温度</div>
+      <div class="kpi-v" id="kBat">--%</div>
+      <div class="kpi-s" id="kTmp">--°C</div>
+    </div>
+  </div>
+
+  <div class="chart-card">
+    <div class="chart-top">
+      <span class="lg"><i style="background:#4ade80"></i>FPS 趋势（近 60 次采样）</span>
+      <span style="margin-left:auto" id="fpsRange">0 – 60 fps</span>
+    </div>
+    <svg class="chart-svg" id="svgFps" viewBox="0 0 360 76" preserveAspectRatio="none">
+      <line x1="0" y1="19" x2="360" y2="19" stroke="#2c313d" stroke-dasharray="3 3" stroke-width="1"/>
+      <line x1="0" y1="38" x2="360" y2="38" stroke="#2c313d" stroke-dasharray="3 3" stroke-width="1"/>
+      <line x1="0" y1="57" x2="360" y2="57" stroke="#2c313d" stroke-dasharray="3 3" stroke-width="1"/>
+      <polygon id="fpsArea" fill="rgba(74,222,128,.12)" points=""/>
+      <polyline id="fpsLine" fill="none" stroke="#4ade80" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points=""/>
+    </svg>
+  </div>
+
+  <div class="chart-card">
+    <div class="chart-top">
+      <span class="lg"><i style="background:#38bdf8"></i>CPU %</span>
+      <span class="lg"><i style="background:#c4b5fd"></i>内存 %</span>
+      <span style="margin-left:auto">0 – 100%</span>
+    </div>
+    <svg class="chart-svg" id="svgSys" viewBox="0 0 360 76" preserveAspectRatio="none">
+      <line x1="0" y1="19" x2="360" y2="19" stroke="#2c313d" stroke-dasharray="3 3" stroke-width="1"/>
+      <line x1="0" y1="38" x2="360" y2="38" stroke="#2c313d" stroke-dasharray="3 3" stroke-width="1"/>
+      <line x1="0" y1="57" x2="360" y2="57" stroke="#2c313d" stroke-dasharray="3 3" stroke-width="1"/>
+      <polyline id="ramLine" fill="none" stroke="#c4b5fd" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points=""/>
+      <polyline id="cpuLine" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points=""/>
+    </svg>
+  </div>
+
+  <div class="ctrl-card">
+    <div class="ctrl-row">
+      <span class="ctrl-lbl">显示样式</span>
+      <div class="seg" id="segMode">
+        <button type="button" data-v="full">完整卡片</button>
+        <button type="button" data-v="compact">迷你胶囊</button>
+      </div>
+      <span class="ctrl-lbl" style="width:auto;margin-left:8px;">采样频率</span>
+      <div class="seg" id="segInt">
+        <button type="button" data-v="500">0.5s</button>
+        <button type="button" data-v="1000">1s</button>
+        <button type="button" data-v="2000">2s</button>
+      </div>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-lbl">背景透明度</span>
+      <div class="slider-wrap">
+        <input id="rngOpacity" type="range" min="35" max="100" step="1" value="84">
+        <span class="slider-v" id="lblOpacity">84%</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot-acts">
+    <span class="hint" id="hint">按住悬浮窗本体即可在舞台内自由拖动。</span>
+    <button class="btn" id="btnClear" type="button">清空曲线</button>
+  </div>
+
+<script>
+  let seq = 0;
+  const waiting = new Map();
+  let stage = { serial: '', avd: '', running: false, fps: 0, pkg: '' };
+  let prefsLoaded = false;
+
+  const $ = (id) => document.getElementById(id);
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.__qgenie !== 1) return;
+    if (d.type === 'reply') {
+      const w = waiting.get(d.id);
+      if (!w) return;
+      waiting.delete(d.id);
+      d.ok ? w.resolve(d.data) : w.reject(new Error(d.error || '调用失败'));
+      return;
+    }
+    if (d.type === 'stage' && d.data) {
+      stage = Object.assign(stage, d.data);
+    }
+  });
+
+  function call(method, args) {
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      parent.postMessage({ __qgenie: 1, type: 'call', id, method, args: args || {} }, '*');
+      setTimeout(() => {
+        if (waiting.has(id)) {
+          waiting.delete(id);
+          reject(new Error('请求超时'));
+        }
+      }, 8000);
+    });
+  }
+
+  function syncSeg(elId, val) {
+    const box = $(elId);
+    if (!box) return;
+    box.querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('on', String(b.dataset.v) === String(val));
+    });
+  }
+
+  function syncPrefsUI(prefs) {
+    if (!prefs) return;
+    syncSeg('segMode', prefs.mode || 'full');
+    syncSeg('segInt', prefs.interval_ms || 1000);
+    const op = Math.max(35, Math.min(100, Number(prefs.opacity) || 84));
+    $('rngOpacity').value = String(op);
+    $('lblOpacity').textContent = op + '%';
+  }
+
+  function polyPoints(values, maxVal) {
+    if (values.length < 2) return '';
+    return values.map((v, i) => {
+      const x = (i / (values.length - 1)) * 356 + 2;
+      const clamped = Math.max(0, Math.min(maxVal, Number(v) || 0));
+      const y = 72 - (clamped / maxVal) * 66;
+      return x.toFixed(1) + ',' + y.toFixed(1);
+    }).join(' ');
+  }
+
+  function render(res) {
+    if (res && res.prefs && !prefsLoaded) {
+      prefsLoaded = true;
+      syncPrefsUI(res.prefs);
+    }
+    const hist = (res && res.history) || [];
+    const devLabel = stage.avd || (res && res.serial) || '未连接设备';
+    $('devTag').textContent = devLabel;
+
+    if (!hist.length) {
+      $('kFps').textContent = '--';
+      $('kFpsSub').textContent = '暂无采样';
+      $('kCpu').textContent = '--%';
+      $('kCpuSub').textContent = '峰值 --%';
+      $('kRam').textContent = '--%';
+      $('kRamSub').textContent = '-- / --';
+      $('kBat').textContent = '--%';
+      $('kTmp').textContent = '--°C';
+      $('fpsLine').setAttribute('points', '');
+      $('fpsArea').setAttribute('points', '');
+      $('cpuLine').setAttribute('points', '');
+      $('ramLine').setAttribute('points', '');
+      if (res && res.error) $('hint').textContent = '采样异常：' + res.error;
+      return;
+    }
+
+    const last = hist[hist.length - 1];
+    const fpsVals = hist.map((p) => Number(p.fps) || 0);
+    const nonZeroFps = fpsVals.filter((x) => x > 0);
+    const avgFps = nonZeroFps.length ? Math.round(nonZeroFps.reduce((a, b) => a + b, 0) / nonZeroFps.length) : 0;
+    const minFps = nonZeroFps.length ? Math.min(...nonZeroFps) : 0;
+    const maxFpsScale = Math.max(60, ...fpsVals);
+
+    $('kFps').textContent = last.fps > 0 ? (last.fps + ' fps') : '--';
+    $('kFpsSub').textContent = nonZeroFps.length ? ('均值 ' + avgFps + ' · 最低 ' + minFps) : '推流静止或未开启';
+
+    const cpuVals = hist.map((p) => (typeof p.cpu_pct === 'number' ? p.cpu_pct : 0));
+    const maxCpu = Math.max(0, ...cpuVals);
+    $('kCpu').textContent = typeof last.cpu_pct === 'number' ? (last.cpu_pct.toFixed(1) + '%') : '采样中';
+    $('kCpuSub').textContent = '峰值 ' + maxCpu.toFixed(1) + '%';
+
+    $('kRam').textContent = (Number(last.mem_pct) || 0).toFixed(0) + '%';
+    $('kRamSub').textContent = last.mem_total_mb
+      ? ((last.mem_used_mb / 1024).toFixed(2) + ' / ' + (last.mem_total_mb / 1024).toFixed(2) + ' GB')
+      : '-- / --';
+
+    $('kBat').textContent = typeof last.battery_pct === 'number'
+      ? ((last.charging ? '⚡ ' : '') + last.battery_pct + '%')
+      : '--%';
+    $('kTmp').textContent = typeof last.temp_c === 'number'
+      ? (last.temp_c.toFixed(1) + '°C' + (last.charging ? ' · 充电中' : ''))
+      : '--°C';
+
+    $('fpsRange').textContent = '0 – ' + Math.round(maxFpsScale) + ' fps';
+    const fPts = polyPoints(fpsVals, maxFpsScale);
+    $('fpsLine').setAttribute('points', fPts);
+    $('fpsArea').setAttribute('points', fPts ? (fPts + ' 358,74 2,74') : '');
+
+    $('cpuLine').setAttribute('points', polyPoints(cpuVals, 100));
+    $('ramLine').setAttribute('points', polyPoints(hist.map((p) => Number(p.mem_pct) || 0), 100));
+  }
+
+  async function savePatch(patch) {
+    try {
+      const r = await call('perf.setPrefs', patch);
+      if (r && r.prefs) syncPrefsUI(r.prefs);
+      $('hint').textContent = '已保存并实时同步到悬浮窗。';
+    } catch (e) {
+      $('hint').textContent = '保存失败：' + (e && e.message ? e.message : e);
+    }
+  }
+
+  $('segMode').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && b.dataset.v) savePatch({ mode: b.dataset.v });
+  });
+  $('segInt').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (b && b.dataset.v) savePatch({ interval_ms: Number(b.dataset.v) });
+  });
+  $('rngOpacity').addEventListener('input', (e) => {
+    $('lblOpacity').textContent = e.target.value + '%';
+  });
+  $('rngOpacity').addEventListener('change', (e) => {
+    savePatch({ opacity: Number(e.target.value) });
+  });
+  $('btnClear').addEventListener('click', async () => {
+    try {
+      await call('perf.clear', { serial: stage.serial || '' });
+      render({ history: [] });
+      $('hint').textContent = '采样曲线已清空。';
+    } catch (e) {
+      $('hint').textContent = '清空失败：' + (e && e.message ? e.message : e);
+    }
+  });
+
+  async function refresh() {
+    try {
+      const res = await call('perf.sample', {
+        serial: stage.serial || '',
+        fpsHint: stage.fps || 0,
+        pkg: stage.pkg || '',
+      });
+      render(res);
+    } catch (e) {
+      $('hint').textContent = '无法连接插件运行时：' + (e && e.message ? e.message : e);
+    }
+  }
+
+  refresh();
+  setInterval(refresh, 1200);
+</script>
+</body>
+</html>

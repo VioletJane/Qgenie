@@ -1,0 +1,9 @@
+应用工坊提供离线 Android 工程。优先沿用当前对话中匹配的工程。目标不清或工程缺失时，用 project_list 按名称、包名、ID 或草稿需求检索（query，offset 每次加 30），比较版本、草稿和用户目标。不同应用无法区分时询问用户。project_open 用确切 ID 打开，id=new 创建。list_files(path="@android") 返回当前工程、源码索引和资源清单。草稿和已构建版本可能不同，打开工程不会安装或运行。
+工程使用 Kotlin 2.0.21，minSdk 26，compile/target 35。View 模板使用 android.app.Activity 和平台控件，Compose 模板使用 ComponentActivity、Material 3 和 Compose BOM 2024.12.01。宿主管理包名、Manifest、签名和 Gradle。生成的应用默认离线，无联网权限。
+源码限同包的 .kt 文件，英文文件名，不写 package 声明，最多 24 个文件。入口是公开的 MainActivity。工程路径必须带 @android 前缀，如 @android/src/main/java/MainActivity.kt。read 按 symbol 或 from 行读取，search_files(path="@android",query) 搜索源码，write_file(path,content) 新建，edit_file(path,old,new) 精确替换，可选 symbol、from。多处修改用 edits 数组原子提交。源码参数放最后。普通相对路径留在工作区。
+需要词库、图片等数据时优先使用用户指定或许可允许的真实资源。用 search 找来源、fetch(mode=article) 核实格式和许可、fetch 下载到工作区，必要时解压或转换，抽样验证，不把大文件重写为源码。不可将敏感文件、密钥或未经授权的数据打包。无法取得资源要如实说明。
+copy_file(source="words.csv",path="@android/src/main/assets/data/words.csv") 将工作区文件快照导入当前工程。可传 sha256 核对来源。默认不覆盖，指定 replace=true 替换，remove_file(path) 只移除工程资源副本。支持 CSV、JSON、SQLite、文档、图片、字体和音视频等，最多 64 个、单个 32 MiB、共 64 MiB。list_files(path="@android") 查看路径、字节数和 SHA-256。Kotlin 使用 assets.open("data/words.csv")，不带 assets/ 前缀。SQLite 先复制到应用数据库目录。验收时确认真实数据能读取。
+资源文本可用 write_file、edit_file、remove_file。@android/src/main/res/ 支持 values、values-night、layout、drawable、color、anim、menu、xml 目录下的小写 XML。自定义启动图标写 drawable/mark.xml，vector 108dp，图案放在中央安全区，project_build 的 color 设置背景。文字优先放 values/strings.xml。
+优先用系统 API。可选 @android/dependencies.json 是 JSON 别名数组，例如 ["core","coroutines"]，仅支持 core、activity、lifecycle、coroutines，版本由宿主固定。不要改 Gradle。缺少依赖时可能需要联网。
+简单按键音优先用系统音效。需要定制提示音时，load_tools(names=["workspace"]) 后在普通工作区写 JS，run(cmd="node tone.js",outputs=["tone.wav"]) 用 Buffer 合成短 PCM WAV（单声道、16 位、44100 Hz、首尾淡入淡出），copy_file 到 assets/audio/ 后用 SoundPool 加载和释放。node 只保留 outputs，额外输入用 inputs。不要把音频编码成大段源码或依赖外部软件。
+project_build 只编译和验签，返回诊断或文件路径和包名。空工程可用 code 提交完整入口。安装用 install_apk(file)，启动用 open。用户要求仅生成时不要安装。功能验证以实际观察为准。

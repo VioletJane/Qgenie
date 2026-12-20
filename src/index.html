@@ -1,0 +1,2663 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<script>
+/* 尽早在 head 里定主题：晚于首帧会先闪一下深色再变浅色。
+   规则：显式选过听选择，没选过跟系统。 */
+(function () {
+  var m = null;
+  try { m = localStorage.getItem("qgenie.theme"); } catch (e) {}
+  var light = m === "light" || (m !== "dark" && window.matchMedia
+    && window.matchMedia("(prefers-color-scheme: light)").matches);
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  var dev = null;
+  try { dev = localStorage.getItem("qgenie.devMode"); } catch (e) {}
+  document.documentElement.setAttribute("data-dev", dev === "1" ? "1" : "0");
+  document.documentElement.setAttribute("data-focused", "1");
+  var isWeb = !window.__TAURI__ && !window.__TAURI_INTERNALS__ && /^https?:$/i.test(location.protocol);
+  if (isWeb) document.documentElement.setAttribute("data-web", "1");
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Qgenie</title>
+<link rel="icon" type="image/png" href="logo.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="app">
+
+  <header class="titlebar" id="titlebar">
+    <button type="button" id="appNavToggle" class="layout-btn" aria-controls="appNav" aria-expanded="true" title="收起导航栏" aria-label="收起导航栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <div class="tb-brand">
+      <img class="tb-icon" src="logo.png" width="18" height="18" alt="Qgenie" draggable="false">
+      <span class="tb-name">Qgenie</span>
+    </div>
+    <button type="button" id="instancePanelToggle" class="layout-btn" aria-controls="instancePanel" aria-expanded="true" title="收起实例栏" aria-label="收起实例栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg></button>
+    <div class="tb-sp"></div>
+    <div class="tb-context" id="tbContext" hidden>
+      <span class="tb-inst" id="tbInst"></span>
+      <span class="tb-status" id="tbStatus"></span>
+    </div>
+    <div class="tb-sp"></div>
+    <button type="button" id="agentPanelToggle" class="layout-btn" aria-controls="agentPanel" aria-expanded="true" title="收起Agent 栏" aria-label="收起Agent 栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M15 4v16"/></svg></button>
+    <div class="tb-controls">
+      <button class="tb-btn" id="tbMin" type="button" title="最小化" aria-label="最小化">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round">
+          <path d="M2 6h8"/>
+        </svg>
+      </button>
+      <button class="tb-btn" id="tbMax" type="button" title="最大化" aria-label="最大化">
+        <svg class="ic-max" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2">
+          <rect x="2" y="2" width="8" height="8" rx="1.4"/>
+        </svg>
+        <svg class="ic-restore" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2">
+          <rect x="2" y="3.5" width="6.5" height="6.5" rx="1.2"/>
+          <path d="M4 3.5V2.7A1.2 1.2 0 0 1 5.2 1.5h4.1A1.2 1.2 0 0 1 10.5 2.7v4.1A1.2 1.2 0 0 1 9.3 8H8.5"/>
+        </svg>
+      </button>
+      <button class="tb-btn tb-close" id="tbClose" type="button" title="关闭" aria-label="关闭">
+        <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round">
+          <path d="M2.4 2.4l7.2 7.2M9.6 2.4l-7.2 7.2"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="body">
+
+    <nav class="app-nav" id="appNav" aria-label="主导航">
+      <button type="button" data-page="work" aria-current="page" aria-label="工作台"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 9v11"/></svg></button>
+      <button type="button" data-page="model" aria-label="模型"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7L12 2Zm0 10 9-5M3 7l9 5v10M7.5 4.5l9 5"/></svg></button>
+      <button type="button" data-page="plugins" aria-label="扩展"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/><path d="M17.5 3v7M14 6.5h7"/></svg></button>
+      <button type="button" data-page="device" aria-label="资源"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Zm0 2h18"/></svg></button>
+      <div id="navPins" hidden></div>
+      <button type="button" data-page="general" id="btnSideSettings" aria-label="设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 11a2 2 0 1 1 0 4z"/></svg></button>
+    </nav>
+    <aside class="sidebar" id="instancePanel">
+      <div class="pane-head">
+        <span>实例</span>
+        <span class="sp"></span>
+        <button class="mini-btn" id="btnSearch" title="搜索实例">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>
+          </svg>
+        </button>
+        <button class="mini-btn" id="btnRefresh" title="刷新列表">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6"/>
+          </svg>
+        </button>
+      </div>
+      <div class="search-wrap" id="searchWrap">
+        <input id="inpSearch" placeholder="搜索实例…" spellcheck="false" autocomplete="off">
+        <button class="search-clear" id="btnClearSearch" title="清除">×</button>
+      </div>
+      <div class="inst-list" id="instList">
+        <div class="empty">加载中…</div>
+      </div>
+      <div class="sidebar-foot">
+        <div class="foot-status" id="footInfo">—</div>
+      </div>
+    </aside>
+
+    <main class="stage">
+      <!-- 开发者舞台顶栏（仅开发者模式显示，支持自定义显隐/排序与一键收起） -->
+      <div class="stage-dev-bar" id="stageDevBar" data-dev-only>
+        <div class="dev-act-wrap" id="devBarActivityWrap">
+          <button class="dev-act-pill" id="devActPill" type="button" title="当前前台 Activity（点击复制）">
+            <span class="dev-act-k">Activity</span>
+            <span class="dev-act-v" id="devActText">—</span>
+            <span class="dev-act-cp" id="devActCopied" hidden>已复制</span>
+          </button>
+          <button class="dev-bar-ic" id="btnActRefresh" type="button" title="刷新当前前台 Activity">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 11a8 8 0 1 0-2.3 6M20 5v6h-6"/>
+            </svg>
+          </button>
+        </div>
+        <span class="dev-bar-sp"></span>
+        <div class="dev-bar-items" id="devBarItems">
+          <div class="plug-slot plug-slot-devbar" id="plugSlotDevBar"></div>
+          <button class="dev-bar-btn" id="btnDevAppStop" data-dev-item="app_stop" type="button" disabled title="强杀当前前台应用">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="6" width="12" height="12" rx="2"/>
+            </svg>
+            <span>强杀</span>
+          </button>
+          <button class="dev-bar-btn danger" id="btnDevAppClear" data-dev-item="app_clear" type="button" disabled title="清除当前前台应用数据（需确认）">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>
+            </svg>
+            <span>清数据</span>
+          </button>
+          <button class="dev-bar-btn" id="btnDevAppRestart" data-dev-item="app_restart" type="button" disabled title="强杀并重启当前前台应用">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>
+            </svg>
+            <span>重启</span>
+          </button>
+          <button class="dev-bar-btn" id="btnDevInspect" data-dev-item="inspect" type="button" title="UI 控件检视器（悬停画框查看 id/class/bounds，快捷键 Alt+I）">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 2.5"/>
+              <path d="M12 12l5 5M12 12v4M12 12h4"/>
+            </svg>
+            <span>UI 检视</span>
+          </button>
+          <button class="dev-bar-btn" id="btnDevLogcat" data-dev-item="logcat" type="button" title="打开/收起实时 Logcat 抽屉">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 6h16M4 12h11M4 18h7"/>
+            </svg>
+            <span>Logcat</span>
+            <span class="dev-err-badge" id="devLogErrBadge" hidden>0</span>
+          </button>
+        </div>
+        <button class="dev-bar-ic" id="btnDevBarCust" type="button" title="自定义开发者顶栏（勾选与排序）">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h8M16 17h4"/>
+            <circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="14" cy="17" r="2"/>
+          </svg>
+        </button>
+        <button class="dev-bar-ic" id="btnDevBarCollapse" type="button" title="收起开发者顶栏">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 15l-6-6-6 6"/>
+          </svg>
+        </button>
+      </div>
+      <div class="dev-cust-pop" id="devBarCustPop" data-dev-only hidden>
+        <div class="dev-cust-head">
+          <span>自定义开发者顶栏</span>
+          <button class="dev-cust-reset" id="btnDevBarReset" type="button">恢复默认</button>
+        </div>
+        <div class="dev-cust-list" id="devBarCustList"></div>
+      </div>
+      <button class="dev-bar-expand" id="btnDevBarExpand" type="button" data-dev-only hidden title="展开开发者顶栏">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 9l6 6 6-6"/>
+        </svg>
+        <span>开发栏</span>
+      </button>
+
+      <div class="screen-wrap" id="screenWrap">
+        <div class="screen-stage" id="screenStage" data-bar="outside-right">
+          <!-- 横幅：实例名 + 运行状态；按住它拖动整个舞台 -->
+          <div class="stage-head" id="stageHead" title="按住标题栏拖动">
+            <span class="sh-dot" id="shDot"></span>
+            <span class="sh-name" id="shName">未选择实例</span>
+            <span class="sh-state" id="shState">—</span>
+            <div class="plug-slot plug-slot-head" id="plugSlotStageHead"></div>
+            <button class="sh-cast" id="shCast" title="投屏开关">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="12" rx="2"/>
+                <path d="M8 20h8"/>
+              </svg>
+            </button>
+            <button class="sh-cast" id="shDbg" data-dev-only hidden title="调试：Logcat / 崩溃 / 设备信息">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 6h16M4 12h11M4 18h7"/>
+              </svg>
+            </button>
+            <button class="sh-cast" type="button" id="shCustomize" popovertarget="headCust" title="自定义投屏上栏" aria-label="自定义投屏上栏">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h8M16 17h4"/>
+              <circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="14" cy="17" r="2"/>
+            </svg>
+            </button>
+          </div>
+          <div class="dev-cust-pop" id="headCust" popover>
+            <div class="dev-cust-head">
+              <span>自定义投屏上栏</span>
+              <button class="dev-cust-reset" id="headReset" type="button">恢复默认</button>
+            </div>
+            <div class="dev-cust-row" data-dev-only><label><input type="checkbox" id="headDebug">调试面板</label></div>
+            <div class="dev-cust-list" id="headList"></div>
+          </div>
+          <div class="stage-tip" id="castTip" hidden></div>
+
+          <!-- 插件 Agent 灵动胶囊（宿主强制渲染：显示真实插件身份/当前应用/步数 + 账本 + 一键接管，不暴露 Prompt） -->
+          <div class="plug-agent-pill" id="plugAgentPill" hidden>
+            <span class="pap-dot" id="papDot"></span>
+            <span class="pap-text" id="papText">插件探索中</span>
+            <span class="pap-meta" id="papMeta"></span>
+            <button class="pap-btn" id="papDetail" type="button" title="查看插件活动与额度账本">账本</button>
+            <button class="pap-btn pap-stop" id="papTakeover" type="button" title="立刻停止插件并接管手机">接管</button>
+          </div>
+
+          <div class="drop-hint" id="dropHint"></div>
+
+          <div class="stage-body" id="stageBody">
+            <div class="stage-frame-wrap">
+              <div class="screen-frame" id="screenFrame">
+              <canvas id="screenCanvas"></canvas>
+              <!-- 点击涟漪：纯本地叠加。设备侧的 show_touches 在 android-16 镜像上无效
+                   （InputManager 根本不建指针控制器），所以自己画。 -->
+              <div class="touch-layer" id="touchLayer"></div>
+              <!-- agent 动作标注：点在哪、在干什么。和用户自己的涟漪分层，颜色也不同 -->
+              <div class="agent-layer" id="agentLayer"></div>
+              <!-- UI Inspector 控件框叠加层（开发者模式开启检视时生效，拦截点击避免误触手机） -->
+              <div class="inspect-overlay" id="inspectOverlay" data-dev-only hidden>
+                <div class="inspect-box hover" id="inspectHoverBox" hidden><span class="inspect-dim" id="inspectHoverDim"></span></div>
+                <div class="inspect-box pin" id="inspectPinBox" hidden><span class="inspect-dim" id="inspectPinDim"></span></div>
+                <div class="inspect-banner" id="inspectBanner">UI 检视中 · 移动悬停 · 点击锁定 · 滚轮穿透父级 · R 刷新 · Esc 退出</div>
+              </div>
+              <img id="screenImg" alt="device screen">
+              <section class="cast-fault" id="castFault" hidden aria-label="投屏恢复">
+                <div class="cast-info">
+                  <svg class="cast-icon" viewBox="0 0 24 24" width="28" height="28" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" fill="none" aria-hidden="true"><path d="M4 10V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6M3 14a6 6 0 0 1 6 6M3 18a2 2 0 0 1 2 2M12 8v3m0 3v.1"/></svg>
+                  <button type="button" id="castBadge" aria-expanded="false" hidden></button>
+                  <div id="castState" role="status"></div>
+                  <span id="castStill"></span>
+                  <button type="button" id="castRetry">重新连接</button>
+                  <div class="cast-links">
+                    <button type="button" id="castExplain" aria-expanded="false" aria-controls="castReason">查看原因</button>
+                    <button type="button" id="castRefresh">刷新截图</button>
+                  </div>
+                  <div id="castReason" hidden></div>
+                </div>
+              </section>
+              <div class="placeholder" id="placeholder">
+                <div class="ph-idle" id="phIdle">
+                  <svg class="ph-device" aria-hidden="true" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                    <rect x="9" y="3" width="22" height="34" rx="5"/><path d="M17 7h6M18 33h4"/>
+                  </svg>
+                  <div class="ph-title">连接设备</div>
+                  <div class="ph-sub">接入真机或创建模拟器</div>
+                  <button type="button" id="stageAction" class="btn btn-primary">添加实例</button>
+                </div>
+                <div class="boot-prog" id="bootProg" hidden>
+                  <div class="bp-icon" aria-hidden="true">
+                    <div class="bp-halo"></div>
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--agent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="7" y="2.5" width="10" height="19" rx="2.4"/>
+                      <path d="M10.5 18.5h3"/>
+                    </svg>
+                  </div>
+                  <div class="bp-title" id="bpTitle">正在启动实例…</div>
+                  <div class="bp-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bpBar">
+                    <div class="bp-fill" id="bpFill"></div>
+                  </div>
+                  <div class="bp-meta">
+                    <span id="bpStage">拉起模拟器进程…</span>
+                    <span class="bp-pct" id="bpPct">8%</span>
+                  </div>
+                  <div class="bp-sub" id="bpSub">正在准备设备环境…</div>
+                </div>
+              </div>
+
+              <!-- 画面叠层默认透传，宿主只在声明的局部交互区接收手势。 -->
+              <div class="surf-overlay" id="surfOverlay" hidden></div>
+              </div>
+              <!-- 右下角手柄：按住拖动改大小（保持实例比例） -->
+              <div class="resize-grip" id="resizeGrip" title="拖动调整大小"></div>
+            </div>
+
+            <!-- 舞台快捷控制条：支持紧贴舞台外侧（右侧竖排 / 底部横排）或舞台内下方悬浮 -->
+            <div class="stagebar" id="stagebar" role="toolbar" aria-label="设备快捷按键">
+              <button class="sbtn" data-act="key" data-arg="KEYCODE_BACK" title="返回">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M15 18l-6-6 6-6"/>
+                </svg>
+              </button>
+              <button class="sbtn" data-act="key" data-arg="KEYCODE_HOME" title="主屏">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-4.5v-5.5h-4v5.5H5.5A1.5 1.5 0 0 1 4 19z"/>
+                </svg>
+              </button>
+              <button class="sbtn" data-act="key" data-arg="KEYCODE_APP_SWITCH" title="多任务">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6" y="6" width="12" height="12" rx="2.6"/>
+                </svg>
+              </button>
+              <div class="sdiv" aria-hidden="true"></div>
+              <button class="sbtn" data-act="shot" title="截图">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.3-2h5.2l1.3 2h1.6A2.5 2.5 0 0 1 20 8.5v8.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17z"/>
+                  <circle cx="12" cy="12.5" r="3.1"/>
+                </svg>
+              </button>
+              <button class="sbtn" data-act="rotate" title="旋转">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="7" y="4" width="10" height="16" rx="2"/>
+                  <path d="M20 12a8 8 0 0 1-2.3 5.6M4 12a8 8 0 0 1 2.3-5.6"/>
+                  <path d="M19.8 15.2l.4 2.7-2.7-.4M4.2 8.8l-.4-2.7 2.7.4"/>
+                </svg>
+              </button>
+              <button class="sbtn" data-act="volume" data-arg="up" title="音量">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 9.5v5h3.2L12.5 18V6L8.2 9.5z"/>
+                  <path d="M15.8 9.2a4.2 4.2 0 0 1 0 5.6"/>
+                  <path d="M18.3 6.8a7.4 7.4 0 0 1 0 10.4"/>
+                </svg>
+              </button>
+              <button class="sbtn" id="btnStageScreenPower" data-act="screen-power" title="熄灭/点亮手机屏幕（投屏继续）" hidden>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+                </svg>
+              </button>
+              <div class="plug-slot plug-slot-bar" id="plugSlotStageBar"></div>
+            </div>
+          </div>
+        </div>
+        <!-- 舞台叠层延伸到手机外。浮窗外壳和局部交互区可接收手势。 -->
+        <div id="stageToast" class="stage-toast" role="status" aria-atomic="true">
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path id="stageToastMark"/></svg>
+          <span id="stageToastText"></span>
+          <button type="button" id="stageToastOpen" hidden>前往查看</button>
+        </div>
+        <div class="surf-stage-overlay" id="surfStageOverlay" hidden></div>
+      </div>
+      <!-- UI Inspector 属性悬浮卡（相对舞台定位，不被窄手机画面裁切） -->
+      <div class="inspect-card" id="inspectCard" data-dev-only hidden>
+        <div class="ic-head">
+          <span class="ic-cls" id="icCls">View</span>
+          <span class="ic-depth" id="icDepth">1/1</span>
+          <span class="ic-meta" id="icMeta">—</span>
+          <span class="ic-sp"></span>
+          <button class="ic-mini" id="icRefresh" type="button" title="刷新控件树 (R)">刷新</button>
+          <button class="ic-mini" id="icClose" type="button" title="退出检视 (Esc)">×</button>
+        </div>
+        <div class="ic-rows" id="icRows"></div>
+        <div class="ic-flags" id="icFlags"></div>
+        <div class="ic-acts" id="icActs">
+          <button class="ic-btn primary" id="icCopyId" type="button">复制 ID</button>
+          <button class="ic-btn" id="icCopyJson" type="button">复制 JSON</button>
+          <button class="ic-btn" id="icParent" type="button" title="向上穿透选择父容器">父级 ↑</button>
+          <button class="ic-btn" id="icChild" type="button" title="向下穿透选择子控件">子级 ↓</button>
+          <button class="ic-btn accent" id="icToAgent" type="button">交给 Agent</button>
+        </div>
+      </div>
+
+      <!-- 开发者实时 Logcat / 崩溃 / 设备信息抽屉（停靠舞台底部全宽，可拖动改高） -->
+      <div class="dbg-panel" id="dbgPanel" data-dev-only>
+        <div class="dbg-resize" id="dbgResize" title="拖动调整抽屉高度"></div>
+        <div class="dbg-head">
+          <button class="dbg-tab on" data-tab="logs" type="button">Logcat</button>
+          <button class="dbg-tab" data-tab="crash" type="button">崩溃</button>
+          <button class="dbg-tab" data-tab="info" type="button">设备信息</button>
+          <span class="dbg-stream-st" id="dbgStreamSt">未连接</span>
+          <span class="dbg-count" id="dbgCount"></span>
+          <span class="dbg-sp"></span>
+          <button class="dbg-btn primary" id="dbgToAgent" type="button" title="把选中堆栈或最近报错一键交给 Agent 诊断">交给 Agent 诊断</button>
+          <button class="dbg-btn" id="dbgSnap" type="button" title="截图 + 日志 + 页面，存成文件并复制">快照</button>
+          <button class="dbg-btn" id="dbgClose" type="button" title="关闭抽屉">×</button>
+        </div>
+        <div class="dbg-filter" id="dbgFilter">
+          <button class="dbg-chip" id="dbgOnlyPkg" type="button" title="按当前前台应用包名一键过滤">
+            <span class="dot"></span><span id="dbgOnlyPkgTx">仅当前应用</span>
+          </button>
+          <div class="dbg-search-box">
+            <input id="dbgKw" placeholder="搜索日志（关键字或正则，如 Exception|ANR）" spellcheck="false" autocomplete="off" />
+            <button class="dbg-re-btn" id="dbgRegex" type="button" title="切换正则表达式匹配">.*</button>
+          </div>
+          <select id="dbgLv" title="最低日志级别">
+            <option value="">全部 (V+)</option>
+            <option value="D">D 及以上</option>
+            <option value="I">I 及以上</option>
+            <option value="W">W 及以上</option>
+            <option value="E">只看 E / F</option>
+          </select>
+          <button class="dbg-btn" id="dbgPause" type="button" title="暂停或继续实时接收">暂停</button>
+          <button class="dbg-btn" id="dbgClearView" type="button" title="清空当前视图">清屏</button>
+          <button class="dbg-btn" id="dbgClearDev" type="button" title="执行 adb logcat -c 清空设备缓冲">清缓冲</button>
+          <button class="dbg-btn" id="dbgRefresh" type="button" title="重新连接实时流">重连</button>
+        </div>
+        <div class="dbg-viewport" id="dbgViewport">
+          <div class="dbg-log-list" id="dbgLogList" role="log" aria-live="off"></div>
+          <pre class="dbg-body" id="dbgBody" hidden></pre>
+          <button class="dbg-tail-btn" id="dbgTailBtn" type="button" hidden>↓ 回到最新日志</button>
+        </div>
+      </div>
+
+      <div class="stage-foot">
+        <span id="footRes">—</span>
+        <span class="sep" id="sepA">|</span>
+        <span id="footFps">— fps</span>
+        <span class="sep" id="sepB">|</span>
+        <span id="footMs">— ms</span>
+      </div>
+      <!-- 插件的固定盒：在画面旁边，可以点。几何由宿主决定，插件改不了 -->
+      <aside class="surf-dock" id="surfDock" hidden></aside>
+    </main>
+
+    <div class="splitter" id="splitR"></div>
+
+    <!-- ================= Agent 面板 ================= -->
+    <aside class="agent" id="agentPanel">
+      <div class="agent-head">
+        <div class="agent-avatar">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--agent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+          </svg>
+        </div>
+        <div class="agent-id">
+          <div class="agent-name" id="agentName">Agent</div>
+          <div class="agent-sense" id="sense" role="button" tabindex="0" aria-haspopup="dialog" aria-controls="sensePanel">
+            <span class="sense-dot dead"></span><span id="senseTx">未启动</span>
+          </div>
+        </div>
+        <button class="mini-btn" id="btnAgentInst" title="选择实例">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="7" y="3" width="10" height="18" rx="2"/>
+            <path d="M3 8v8M21 8v8"/>
+          </svg>
+        </button>
+        <button class="mini-btn" id="btnAgentArchives" type="button" title="会话选择" aria-label="会话选择" aria-haspopup="dialog">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/>
+          </svg>
+        </button>
+        <button class="mini-btn" id="btnAgentClear" title="新建会话" aria-label="新建会话">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18M3 12h18"/>
+          </svg>
+        </button>
+
+        <!-- 选择实例：从面板右上角展开，不跳到侧栏去找 -->
+        <div class="pop top" id="popInst">
+          <div class="pop-head">选择实例<span class="sec-hint" style="margin-left:6px">会话按实例隔离</span></div>
+          <div id="instPopList"></div>
+        </div>
+      </div>
+      <div class="sense-tip" id="senseTip" hidden></div>
+      <div class="agent-input-hint" id="agentInputHint" hidden></div>
+
+      <!-- ===== 聊天流（对齐 DSH ChatView）=====
+           整段只有一个滚动容器：用户气泡 → 操作过程（可折叠）→ Agent 回复 → 统计，
+           全部按时间顺序往下长，新内容进来后自动贴底。
+           历史轮次由 renderAgentSession 动态插到 #agentHistory 里。 -->
+      <div class="agent-scroll" id="agentScroll">
+        <div class="agent-flow" id="agentFlow">
+
+          <!-- 历史轮次（只追加，不重排）：每条 = 用户气泡 + 操作过程 + Agent 回复 -->
+          <div id="agentHistory"></div>
+
+          <!-- 当前轮 -->
+          <div class="turn" id="agentCurrent">
+
+            <!-- 用户消息：右对齐气泡。没有目标时整行不渲染，避免空态顶着一个假气泡 -->
+            <div class="msg user" id="goalBox" style="display:none">
+              <button type="button" class="msg-copy" id="goalCopy" title="复制消息" aria-label="复制消息">
+                <svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                <span class="tx">复制</span>
+              </button>
+              <div class="bubble" id="goalTx"></div>
+            </div>
+
+            <!-- 操作过程：一轮一行，二级折叠；由 renderAgentSteps 填充 -->
+            <div class="agent-steps" id="agentSteps"></div>
+            <div id="apkLive" hidden></div>
+            <div id="agentProgress" class="work-progress" hidden></div>
+            <div id="agentNotice" class="archive-end" hidden></div>
+
+            <!-- 任务运行期间持续显示，覆盖模型和工具执行阶段 -->
+            <div class="msg agent agent-typing" id="agentTyping" style="display:none" aria-live="polite">
+              <div class="bubble typing-bubble">
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
+                <span class="typing-dot"></span>
+              </div>
+            </div>
+
+            <!-- Agent 回复 -->
+            <div class="msg agent" id="agentFinish" style="display:none"></div>
+
+            <!-- 统计：跟在回复后面的一行小字 -->
+            <div class="stats" id="stats" style="display:none">
+              <div class="stat"><span class="stat-k">步数</span><span class="stat-v" id="statsSteps">0</span></div>
+              <div class="stat"><span class="stat-k">总耗时</span><span class="stat-v"><span id="statsTotal">0</span><em id="statsTotalUnit"></em></span></div>
+              <div class="stat"><span class="stat-k">单步</span><span class="stat-v"><span id="statsAct">0</span><em id="statsActUnit"></em></span></div>
+              <div class="stat"><span class="stat-k">感知</span><span class="stat-v"><span id="statsPerc">0</span><em id="statsPercUnit"></em></span></div>
+            </div>
+
+          </div>
+
+          <!-- 空态：没有任何轮次时居中展示编辑级极简提示 -->
+          <div class="agent-empty" id="agentEmpty">
+            <svg class="ae-star" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M14 5Q15 16 25 17Q15 18 14 29Q13 18 3 17Q13 16 14 5ZM25 2Q25 7 30 7Q25 7 25 12Q25 7 20 7Q25 7 25 2Z"/></svg>
+            <div class="ae-title">想在设备上做什么？</div>
+            <div class="ae-sub">描述你的目标，或输入 <kbd>/</kbd> 查看可用指令</div>
+          </div>
+
+        </div>
+        <div class="agent-jump-anchor">
+          <button id="agentJump" type="button" aria-controls="agentScroll" hidden>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v11m-5-5 5 5 5-5"/></svg>
+            回到底部
+          </button>
+        </div>
+      </div>
+      <!-- 审批：停靠在输入区上方，不跟着聊天流滚走 -->
+      <div class="approve" id="agentApprove" style="display:none">
+        <div class="ap-t"><span id="apTitle">需要你确认</span> <span class="risk" id="apRisk">device_mutate</span></div>
+        <div class="ap-d" id="apDesc">Agent 准备执行一个会改变设备状态的操作。</div>
+        <pre id="apCommand" hidden></pre>
+        <div class="ap-btns">
+          <button class="btn btn-ghost" id="apDeny">拒绝</button>
+          <button class="btn btn-primary" id="apAllow">允许</button>
+        </div>
+      </div>
+
+      <div class="agent-input">
+        <!-- 模式浮层 -->
+        <div class="pop" id="popMode">
+          <div class="pop-head">Agent 工作模式</div>
+          <button class="pop-item on" data-mode="general">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+            </svg>
+            <div class="body"><div class="t">通用模式</div><div class="s">全能操控、文件与系统控制，按需加载技能，省 Token</div></div>
+            <svg class="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>
+          </button>
+          <button class="pop-item" data-mode="debug">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 9h6v7a3 3 0 0 1-6 0V9z"/><path d="M9 9a3 3 0 0 1 6 0"/>
+              <path d="M6 12h3M15 12h3M6.5 8.5L9 10M17.5 8.5L15 10M6.5 16l2.5-1.5M17.5 16L15 14.5"/>
+            </svg>
+            <div class="body"><div class="t">调试排障模式</div><div class="s">注入 Android 专业排障 SOP，先取证再定位并输出结构化诊断报告</div></div>
+            <svg class="ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>
+          </button>
+        </div>
+
+        <!-- 模型浮层 -->
+        <div class="pop right" id="popModel">
+          <div class="pop-head">选择模型</div>
+          <div id="modelList">
+            <div class="pop-empty">还没有添加模型<br><span>右下角「添加模型…」去配置</span></div>
+          </div>
+          <div class="pop-sep"></div>
+          <button class="pop-item" data-m="settings">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+            <div class="body"><div class="t">添加模型…</div></div>
+          </button>
+        </div>
+
+        <div class="slash-pop" id="slashPop"></div>
+
+        <div class="composer">
+          <div id="workspaceTag" hidden>
+            <button id="workspacePick" type="button" title="切换工作区">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 11h18"/></svg>
+              <strong></strong><span></span>
+            </button>
+            <button id="workspaceClear" type="button" aria-label="解除工作区关联" title="解除关联，保留工程与草稿">×</button>
+          </div>
+          <div class="attach-area" id="attachArea"></div>
+          <textarea id="cmdInput" rows="1" placeholder="给 Agent 发送消息…"></textarea>
+          <div class="composer-foot">
+            <button class="plus" id="btnPlus" title="添加文件">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 5v14M5 12h14"/>
+              </svg>
+            </button>
+            <button class="foot-btn" id="btnMode" data-dev-only title="切换 Agent 工作模式">
+              <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 9h6v7a3 3 0 0 1-6 0V9z"/><path d="M9 9a3 3 0 0 1 6 0"/>
+                <path d="M6 12h3M15 12h3M6.5 8.5L9 10M17.5 8.5L15 10"/>
+              </svg>
+              <span id="modeTx">通用</span>
+              <span class="car"></span>
+            </button>
+            <div class="sp"></div>
+            <button class="model-btn warn" id="btnModel">
+              <span class="nm" id="modelNm">未配置模型</span>
+              <span class="meta" id="modelMeta"></span>
+              <span class="car"></span>
+            </button>
+            <button class="send" id="btnSend" title="发送">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 19V6M6 12l6-6 6 6"/>
+              </svg>
+            </button>
+            <button class="send-stop" id="btnAgentStop" title="打断" style="display:none">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="6" width="12" height="12" rx="2"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div class="session-usage" id="sessionUsage" role="group" aria-label="当前会话 Token 用量">
+          <span id="usageInput"><i aria-hidden="true">↑</i><b>0</b></span>
+          <span id="usageOutput"><i aria-hidden="true">↓</i><b>0</b></span>
+          <span id="usageSpeed" title="最近一次主模型请求的平均输出速度，含等待时间"><b>—</b> Token/s</span>
+          <span id="usageContext" title="最近一次请求的输入占上下文窗口的比例"><i aria-hidden="true"></i><b>—</b></span>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+</div>
+
+<!-- 实例操作菜单 -->
+<div class="ctx-menu" id="ctxMenu">
+  <button data-act="screen-off" hidden>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+    </svg>
+    熄灭手机屏幕
+  </button>
+  <button data-act="screen-on" hidden>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+    </svg>
+    点亮手机屏幕
+  </button>
+  <button data-act="tcpip" hidden>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="currentColor"/>
+    </svg>
+    转为无线 ADB 连接
+  </button>
+  <button data-act="copy-serial" hidden>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+    </svg>
+    复制序列号
+  </button>
+  <button data-act="wifi-disconnect" class="danger" hidden>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M18 6L6 18M6 6l12 12"/>
+    </svg>
+    断开无线连接
+  </button>
+  <button data-act="config">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 6h9M18 6h2M4 12h2M11 12h9M4 18h7M16 18h4"/>
+      <circle cx="15.5" cy="6" r="2"/><circle cx="8.5" cy="12" r="2"/><circle cx="13.5" cy="18" r="2"/>
+    </svg>
+    改配置
+  </button>
+  <button data-act="snapshots" hidden>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 11a9 9 0 1 1 2.6 7M3 4v7h7M12 7v5l3 2"/>
+    </svg>
+    快照管理
+  </button>
+  <button data-act="monitor">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 12h4l2.5-7 4 14 2.5-7H21"/>
+    </svg>
+    占用监控
+  </button>
+  <div class="sep" data-ctx-sep></div>
+  <button data-act="remove" class="danger">
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/>
+    </svg>
+    删除实例
+  </button>
+</div>
+
+<!-- 管理页保留工作台 DOM 和设备会话。 -->
+<section class="set-win" id="setWin" aria-labelledby="centerTitle">
+  <nav class="set-nav" aria-label="管理页">
+    <h2 id="centerTitle">设置</h2>
+    <div class="set-nav-search">
+      <input id="setQ" type="search" placeholder="搜索全部设置" aria-label="搜索全部设置" spellcheck="false" autocomplete="off">
+    </div>
+    <div id="setMatches" hidden></div>
+    <div class="set-nav-scroll">
+      <button class="set-item on" data-p="general" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>
+        </svg>
+        <span>通用</span>
+      </button>
+      <button class="set-item" data-p="appearance" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/>
+        </svg>
+        <span>外观</span>
+      </button>
+
+      <button class="set-item" data-p="model" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+        </svg>
+        <span>模型管理</span>
+      </button>
+      <div id="modelJumps" hidden>
+        <button type="button" data-jump="provGrid">第三方提供商</button>
+        <button type="button" data-jump="customProvList">自定义 API</button>
+      </div>
+      <button class="set-item" data-p="behavior" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h8M16 17h4"/>
+          <circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="14" cy="17" r="2"/>
+        </svg>
+        <span>Agent 行为</span>
+      </button>
+
+      <button class="set-item" type="button" data-p="connection"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/></svg><span>画面与性能</span></button>
+      <button class="set-item" type="button" data-p="network"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9q10-10 20 0M5 13q7-7 14 0M9 17q3-3 6 0M12 21h.01"/></svg><span>网络与远程</span></button>
+      <button class="set-item" data-p="device" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>
+        </svg>
+        <span>组件与路径</span>
+      </button>
+      <button class="set-item" type="button" data-p="provision"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14v14H5zM12 8v8M8 12h8"/></svg><span>实例初始化</span></button>
+      <button class="set-item" data-p="data" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>
+        </svg>
+        <span>数据与存储</span>
+      </button>
+      <button class="set-item" data-p="plugins" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/>
+          <rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>
+        </svg>
+        <span>插件</span>
+      </button>
+      <button class="set-item" data-p="mcp" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 7a3 3 0 0 1 6 0v7a3 3 0 0 0 6 0V9"/>
+          <path d="M4 15V9a3 3 0 0 1 6 0v8"/>
+          <circle cx="10" cy="18.5" r="1.5"/>
+        </svg>
+        <span>MCP 服务</span>
+      </button>
+      <button class="set-item" data-p="skills" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          <path d="M9 7h6M9 11h6"/>
+        </svg>
+        <span>技能</span>
+      </button>
+
+      <div class="set-group" id="plugSetNavGroup" hidden>插件设置</div>
+      <div id="plugSetNavList"></div>
+
+      <button class="set-item" data-p="about" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>
+        </svg>
+        <span>关于</span>
+      </button>
+    </div>
+    <button class="center-back" id="setClose" type="button" title="返回工作台 (Esc)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>返回工作台</button>
+  </nav>
+
+  <div class="set-main">
+    <div class="set-head">
+      <h1 id="setSub"></h1>
+      <button type="button" class="s-btn" id="pinCurrent" hidden>固定到导航栏</button>
+    </div>
+    <div class="set-body" id="setBody">
+
+    <!-- ========== 通用 ========== -->
+    <section class="pane on" id="paneGeneral">
+      <div class="sec-t">使用模式</div>
+      <div class="s-card">
+        <div class="s-row" data-title="开发者模式 普通用户 娱乐 调试 专业 偏好 Ctrl+Shift+D">
+          <div class="grow">
+            <div class="s-t">开发者模式 <span class="s-badge" id="devModeBadge">日常模式</span></div>
+            <div class="s-sub">开启后在主界面显示调试抽屉与 Agent 排障切换，并允许 Agent 展示技术细节；关闭时为普通模式采用日常通俗语言回复（Ctrl+Shift+D）</div>
+          </div>
+          <div class="s-ctl"><button class="sw" id="swDevMode" type="button" aria-checked="false" aria-label="开发者模式"></button></div>
+        </div>
+      </div>
+
+      <div class="sec-t">启动与窗口</div>
+      <div class="s-card">
+        <div class="s-row" data-title="启动时自动连接上次的实例">
+          <div class="grow"><div class="s-t">启动时自动连接上次的实例</div></div>
+          <div class="s-ctl"><button class="sw" id="swAutoConnect" type="button" aria-checked="false" aria-label="启动时自动连接上次的实例"></button></div>
+        </div>
+        <div class="s-row" data-title="开机自动启动 登录后拉起" title="写入当前用户注册表的 Run 键">
+          <div class="grow"><div class="s-t">开机自动启动</div></div>
+          <div class="s-ctl"><button class="sw" id="swAutostart" type="button" aria-checked="false" aria-label="开机自动启动"></button></div>
+        </div>
+        <div class="s-row" data-title="最小化时关闭投屏 窗口最小化 暂停投屏 省电 画面" title="最小化后延迟 1.5 秒暂停投屏以降低 CPU/GPU 占用，恢复前台时重连">
+          <div class="grow">
+            <div class="s-t">最小化时关闭投屏</div>
+            <div class="s-sub">窗口最小化后切断投屏，恢复窗口时重连</div>
+          </div>
+          <div class="s-ctl"><button class="sw" id="swPauseOnMin" type="button" aria-checked="true" aria-label="最小化时关闭投屏"></button></div>
+        </div>
+        <div class="s-row" data-title="关闭窗口时最小化到托盘 系统托盘 后台运行" title="关闭主窗口时隐藏至系统托盘继续运行">
+          <div class="grow">
+            <div class="s-t">关闭窗口时最小化到托盘</div>
+          </div>
+          <div class="s-ctl"><button class="sw" id="swCloseToTray" type="button" aria-checked="true" aria-label="关闭窗口时最小化到托盘"></button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 外观 ========== -->
+    <section class="pane" id="paneAppearance">
+      <div class="sec-t">主题</div>
+      <div class="s-card">
+        <div class="s-row" data-title="界面主题 浅色 深色 跟随系统">
+          <div class="grow"><div class="s-t">界面主题</div></div>
+          <div class="s-ctl">
+            <select id="selTheme">
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+              <option value="auto">跟随系统</option>
+            </select>
+          </div>
+        </div>
+        <div class="s-row" data-title="当前配色 主题包 皮肤 恢复默认">
+          <div class="grow">
+            <div class="s-t">当前配色</div>
+            <div class="s-sub" id="themePackStatus" hidden></div>
+          </div>
+          <div class="s-ctl">
+            <span class="s-badge" id="themePackBadge">系统默认</span>
+            <button class="s-btn" id="btnResetThemePack" type="button" hidden>恢复默认</button>
+          </div>
+        </div>
+        <div class="s-row" data-title="紧凑模式 间距" title="缩小实例列表和消息间距">
+          <div class="grow"><div class="s-t">紧凑模式</div></div>
+          <div class="s-ctl"><button class="sw" id="swCompact" type="button" aria-checked="false" aria-label="紧凑模式"></button></div>
+        </div>
+      </div>
+
+      <div class="sec-t">画面</div>
+      <div class="s-card">
+        <div class="s-row" data-title="显示帧率与延迟 状态栏" title="在画面下方状态栏显示 fps / ms">
+          <div class="grow"><div class="s-t">显示帧率与延迟</div></div>
+          <div class="s-ctl"><button class="sw" id="swFps" type="button" aria-checked="true" aria-label="显示帧率与延迟"></button></div>
+        </div>
+        <div class="s-row" data-title="快捷按钮位置 控制条 返回 主屏 多任务 舞台外侧 舞台内下方" title="设备快捷按钮位置">
+          <div class="grow"><div class="s-t">快捷按钮位置</div></div>
+          <div class="s-ctl">
+            <select id="selStagebarPos">
+              <option value="outside-right">舞台外右侧</option>
+              <option value="outside-bottom">舞台外底部</option>
+              <option value="inside-bottom">舞台内下方</option>
+            </select>
+          </div>
+        </div>
+        <div class="s-row" data-title="画面缩放 长边 码率 帧率上限 H.264 编码档次 Baseline Main High 画面设置" title="长边上限、帧率上限、码率与 H.264 档次，应用后会重连投屏">
+          <div class="grow"><div class="s-t">画面缩放与码率</div></div>
+          <div class="s-ctl"><button class="s-btn" id="btnOpenScSet" type="button">打开画面设置</button></div>
+        </div>
+      </div>
+
+      <div class="sec-t">操作反馈</div>
+      <div class="s-card">
+        <div class="s-row" data-title="触摸 点击 涟漪 光标 用户操作反馈" title="在画面设置中开启显示触摸后生效。选择插件会向它发送触摸位置。">
+          <div class="grow"><label class="s-t" for="fxUserStyle">我的触摸</label><div class="s-sub">需在画面设置开启「显示触摸点」。选用插件时会向其发送触摸位置。</div></div>
+          <div class="s-ctl"><select id="fxUserStyle"><option value="ripple">涟漪</option><option value="cursor">光标</option></select></div>
+        </div>
+        <div class="s-row" data-title="Agent 操作反馈 光标 涟漪 插件">
+          <div class="grow"><label class="s-t" for="fxAgentStyle">Agent 样式</label></div>
+          <div class="s-ctl"><select id="fxAgentStyle"><option value="cursor">光标</option><option value="ripple">涟漪</option></select></div>
+        </div>
+        <div class="s-row" id="fxLeadRow" hidden>
+          <div class="grow"><div class="s-t" id="fxLeadTitle">先移动再点击</div>
+            <div class="s-sub">仅插件自主操作时预留最多 280 毫秒，点击前重新确认目标。</div></div>
+          <button class="sw" id="swFxLead" type="button" aria-checked="false" aria-labelledby="fxLeadTitle"></button>
+        </div>
+        <div class="s-row" data-title="在画面上显示 Agent 的操作 总开关" title="总开关，关闭后画面不再叠加任何操作反馈">
+          <div class="grow"><div class="s-t">在画面上显示 Agent 的操作</div></div>
+          <div class="s-ctl"><button class="sw" id="swFxAll" type="button" aria-checked="true" aria-label="显示 Agent 操作"></button></div>
+        </div>
+        <details class="fx-options"><summary>反馈细节</summary>
+        <div class="s-row" data-title="点按 涟漪 控件框" title="显示点按位置和输入目标">
+          <div class="grow"><div class="s-t">点按</div></div>
+          <div class="s-ctl"><button class="sw" id="swFxTap" type="button" aria-checked="true" aria-label="点按反馈"></button></div>
+        </div>
+        <div class="s-row" data-title="滚动 滑动 光带" title="沿滑动方向扫过光带">
+          <div class="grow"><div class="s-t">滚动</div></div>
+          <div class="s-ctl"><button class="sw" id="swFxSweep" type="button" aria-checked="true" aria-label="滚动反馈"></button></div>
+        </div>
+        <div class="s-row" data-title="按键 返回 主页 小牌" title="底部浮出「返回」「主页」等按键提示">
+          <div class="grow"><div class="s-t">按键</div></div>
+          <div class="s-ctl"><button class="sw" id="swFxKey" type="button" aria-checked="true" aria-label="按键反馈"></button></div>
+        </div>
+        <div class="s-row" data-title="过程提示 启动 安装 翻页" title="启动应用、装包、翻页收集时显示进度">
+          <div class="grow"><div class="s-t">过程提示</div></div>
+          <div class="s-ctl"><button class="sw" id="swFxPhase" type="button" aria-checked="true" aria-label="过程提示"></button></div>
+        </div>
+        <div class="s-row" data-title="截图闪光" title="Agent 截图时画面轻闪一下">
+          <div class="grow"><div class="s-t">截图闪光</div></div>
+          <div class="s-ctl"><button class="sw" id="swFxFlash" type="button" aria-checked="true" aria-label="截图闪光"></button></div>
+        </div>
+        <div class="s-row" data-title="顶部文字条 操作说明" title="画面顶部显示当前操作，如「点按设置」">
+          <div class="grow"><div class="s-t">顶部文字条</div></div>
+          <div class="s-ctl"><button class="sw" id="swFxChip" type="button" aria-checked="true" aria-label="顶部文字条"></button></div>
+        </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- ========== 模型 ========== -->
+    <section class="pane" id="paneModel">
+      <div class="model-saved">
+      <div class="sec-t">已添加的模型<span class="sec-hint" id="modelCount"></span></div>
+      <div id="modelItemList">
+        <div class="model-empty">尚未添加模型。请选择提供商或新建自定义 API。</div>
+      </div>
+
+      </div>
+      <div class="model-sources">
+      <!-- 一、第三方模型提供商（14 家，DeepSeek 带推荐标识） -->
+      <div class="sec-t" >第三方模型提供商<span class="sec-hint">选择服务商以配置模型</span></div>
+      <div class="prov-pills" id="provGrid" role="list">
+        <button class="prov-pill is-rec" data-prov="deepseek" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13c1.5-4.2 5.4-6.5 9.6-5.5 2.7.6 4.6 2.2 6.4 1.5-.4 2.4-1.7 4-3.1 4.8.4 1.7-.4 3.4-2.2 4.1-3.1 1.2-7.8.4-10.7-4.9z"/><circle cx="14.5" cy="11.2" r="1" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="prov-nm">DeepSeek</span>
+          <span class="prov-rec">推荐</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="qwen" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5"/><path d="M9.5 10.5l5 3M14.5 10.5l-5 3"/></svg>
+          </span>
+          <span class="prov-nm">通义千问</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="kimi" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5v14M7 12l7.5-7M10.5 11l6.5 8"/><circle cx="17.5" cy="6.5" r="1.4" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="prov-nm">Kimi</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="zhipu" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="12" cy="5.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="18.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="7.4" cy="7.4" r="1.1" fill="currentColor" stroke="none"/><circle cx="16.6" cy="7.4" r="1.1" fill="currentColor" stroke="none"/><circle cx="7.4" cy="16.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="16.6" cy="16.6" r="1.1" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="prov-nm">智谱 GLM</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="doubao" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 5.5c4.5-1.5 9.5 1.2 10 6 .5 4.6-3.4 8.2-7.8 7.6-4.2-.6-6.2-4.6-5.2-8.7.6-2.4 1.6-4.3 3-4.9z"/><path d="M11 9.5c2 0 3.2 1.4 3.2 3s-1.2 3-3.2 3"/></svg>
+          </span>
+          <span class="prov-nm">豆包</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="minimax" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4.5 14v-4M8 17V7M12 19V5M16 16V8M19.5 14v-4"/></svg>
+          </span>
+          <span class="prov-nm">MiniMax</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="stepfun" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h4v-5h4V7h6"/><path d="M16 5l3 2-3 2"/></svg>
+          </span>
+          <span class="prov-nm">阶跃星辰</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="step_plan" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h4v-4.5h4V8h5.5"/><circle cx="18.5" cy="8" r="1.5" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="prov-nm">阶跃 Step Plan</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="qianfan" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l7.5 4.3v8.4L12 20.5l-7.5-4.3V7.8z"/><path d="M12 12l7.5-4.2M12 12v8.5M12 12L4.5 7.8"/></svg>
+          </span>
+          <span class="prov-nm">百度千帆</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="openrouter" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="12" r="4"/><path d="M12.5 12h6.5M16 8.5l3 3.5-3 3.5"/></svg>
+          </span>
+          <span class="prov-nm">OpenRouter</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="openai" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5v7.5l6.5 3.75M12 12l-6.5 3.75M8.2 5.6l7.6 12.8"/></svg>
+          </span>
+          <span class="prov-nm">OpenAI</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="anthropic" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 18.5L10.2 6h1.2l4.6 12.5M7.2 14.5h5.8M15 6l4.2 12.5"/></svg>
+          </span>
+          <span class="prov-nm">Anthropic</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="gemini" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.6 5.2 3.8 8.4 9 9-5.2.6-8.4 3.8-9 9-.6-5.2-3.8-8.4-9-9 5.2-.6 8.4-3.8 9-9z"/></svg>
+          </span>
+          <span class="prov-nm">Gemini</span>
+          <span class="prov-has" hidden></span>
+        </button>
+        <button class="prov-pill" data-prov="xai" type="button">
+          <span class="prov-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18.5L14.5 5.5M5.5 8.5l8 10M18 5.5v13"/></svg>
+          </span>
+          <span class="prov-nm">xAI</span>
+          <span class="prov-has" hidden></span>
+        </button>
+      </div>
+
+      <!-- 第三方服务商配置卡片（点击上面任一胶囊展开） -->
+      <div class="prov-form" id="provForm">
+        <div class="pf-head">
+          <span class="pf-dot"></span>
+          <span id="pfTitle">DeepSeek</span>
+          <span class="pf-proto-tag" id="pfProtoTag">OpenAI Chat</span>
+          <span class="sp"></span>
+          <button class="pf-cancel" id="pfCancel" type="button" title="收起">×</button>
+        </div>
+
+        <div class="field">
+          <label>API 地址</label>
+          <input id="inpBase" spellcheck="false" autocomplete="off">
+          <div class="hint" id="baseHint"></div>
+        </div>
+
+        <div class="field" id="keyField">
+          <label>API 密钥</label>
+          <div class="key-wrap">
+            <input id="inpKey" type="password" placeholder="输入 API 密钥" spellcheck="false" autocomplete="off">
+            <button class="eye" id="btnEye" type="button">显示</button>
+          </div>
+          <div class="hint" title="只保存在本机后端 agent.json，不会回传到界面或日志">密钥保存在本机，用于向所配置的服务认证</div>
+        </div>
+
+        <div class="field">
+          <label>
+            <span>模型名</span>
+            <button class="inline-fetch-btn" id="btnFetchProvModels" type="button" title="从端点自动拉取可用模型列表">获取可用模型</button>
+          </label>
+          <input id="inpModel" spellcheck="false" autocomplete="off" placeholder="输入模型 ID，或点右上角「获取可用模型」">
+          <div class="model-picker" id="provModelPicker" hidden>
+            <div class="mp-head">
+              <input class="mp-search" id="provModelSearch" placeholder="搜索筛选模型…" spellcheck="false" autocomplete="off">
+              <span class="mp-meta" id="provModelMeta"></span>
+              <button class="mp-close" id="provModelClose" type="button" title="收起">×</button>
+            </div>
+            <div class="mp-list" id="provModelList"></div>
+          </div>
+          <div class="hint" id="modelHint"></div>
+        </div>
+
+        <div class="model-tuning" id="inpTuning">
+          <div class="tune-head">
+            <strong>模型参数</strong>
+            <span class="tune-model"></span>
+            <button class="s-btn pf-mini-btn" id="btnProbeCtx" type="button" title="查询端点声明的上下文窗口和输出上限">探测</button>
+          </div>
+          <div class="field">
+            <label for="inpReasoning">思考强度</label>
+            <select id="inpReasoning">
+              <option value="">自动</option><option value="none">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="inpCtxBudget">上下文窗口</label>
+            <input id="inpCtxBudget" type="text" autocomplete="off" spellcheck="false" placeholder="自动">
+            <div class="tune-presets"></div>
+          </div>
+          <div class="field">
+            <label for="inpMaxOutput">最大输出</label>
+            <input id="inpMaxOutput" type="text" autocomplete="off" spellcheck="false" placeholder="自动">
+            <div class="tune-presets"></div>
+          </div>
+          <div class="field" data-dev-only>
+            <label for="inpCompactPercent">压缩阈值</label>
+            <select id="inpCompactPercent" title="按上下文窗口比例整理历史，自动为输出和工具预留空间">
+              <option value="0">自动 · 80%</option>
+              <option value="50">50%</option><option value="55">55%</option><option value="60">60%</option><option value="65">65%</option><option value="70">70%</option><option value="75">75%</option><option value="80">80%</option><option value="85">85%</option><option value="90">90%</option><option value="95">95%</option>
+            </select>
+          </div>
+          <div class="hint" aria-live="polite"></div>
+        </div>
+
+        <div class="pf-foot-bar">
+          <div class="pf-test-group">
+            <button class="s-btn" id="btnTest" type="button">测试连接</button>
+            <span class="test-res" id="testRes"></span>
+          </div>
+          <div class="pf-act-group">
+            <button class="s-btn" id="pfCancelBtn" type="button">取消</button>
+            <button class="s-btn primary" id="btnSaveModel" type="button">保存模型</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 二、自定义模型 API（按图二结构设计，兼容 4 种协议与本地网关） -->
+      <div class="sec-t sec-t-row" style="margin-top:22px">
+        <span>自定义模型 API<span class="sec-hint">支持兼容接口与本地 Ollama</span></span>
+        <button class="s-btn" id="btnNewCustomProv" type="button">+ 新建自定义 API</button>
+      </div>
+
+      <div class="custom-prov-list" id="customProvList"></div>
+
+      <div class="prov-form custom-api-form" id="customProvForm">
+        <div class="pf-head">
+          <span class="pf-dot"></span>
+          <span id="cpFormTitle">新建自定义模型 API</span>
+          <span class="sp"></span>
+          <button class="pf-cancel" id="cpCloseBtn" type="button" title="收起">×</button>
+        </div>
+
+        <div class="field">
+          <label>Provider ID</label>
+          <input id="cpId" placeholder="acme-gateway" spellcheck="false" autocomplete="off">
+          <div class="hint">以小写字母开头的标识，在请求中唯一标识该提供商。</div>
+        </div>
+
+        <div class="field">
+          <label>显示名称</label>
+          <input id="cpName" placeholder="留空默认跟随 Provider ID" spellcheck="false" autocomplete="off">
+        </div>
+
+        <div class="field">
+          <label>API 地址</label>
+          <input id="cpBase" placeholder="https://gateway.example/v1" spellcheck="false" autocomplete="off">
+        </div>
+
+        <div>
+          <div class="field">
+            <label>API 协议</label>
+            <select id="cpProtocol">
+              <option value="openai_chat" selected>OpenAI Chat Completions</option>
+              <option value="openai_responses">OpenAI Responses</option>
+              <option value="anthropic">Anthropic Messages</option>
+              <option value="gemini">Gemini API</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>API 密钥</label>
+          <div class="key-wrap">
+            <input id="cpKey" type="password" placeholder="输入 API 密钥（本地 Ollama / LM Studio 可留空）" spellcheck="false" autocomplete="off">
+            <button class="eye" id="btnCpEye" type="button">显示</button>
+          </div>
+        </div>
+
+        <div class="cp-sep"></div>
+
+        <div class="cp-catalog-head">
+          <span class="cp-catalog-title">模型目录</span>
+          <button class="inline-fetch-btn" id="btnCpFetchModels" type="button">获取可用模型</button>
+        </div>
+
+        <div class="model-picker" id="cpRemotePicker" hidden>
+          <div class="mp-head">
+            <input class="mp-search" id="cpRemoteSearch" placeholder="搜索可用模型并勾选加入目录…" spellcheck="false" autocomplete="off">
+            <span class="mp-meta" id="cpRemoteMeta"></span>
+            <button class="mp-close" id="cpRemoteClose" type="button" title="收起">×</button>
+          </div>
+          <div class="mp-list" id="cpRemoteList"></div>
+        </div>
+
+        <div class="cp-catalog-box" id="cpCatalogBox">
+          <div class="cp-catalog-empty">模型选择器中将不显示任何模型；目录外 ID 仍可直接发送。</div>
+        </div>
+
+        <div class="cp-add-row">
+          <button class="s-btn" id="btnCpAddModel" type="button">+ 添加模型</button>
+          <div class="cp-manual-wrap" id="cpManualRow" hidden>
+            <input id="cpManualInp" placeholder="输入模型 ID" spellcheck="false" autocomplete="off">
+            <button class="s-btn primary" id="btnCpManualOk" type="button">加入</button>
+            <button class="s-btn" id="btnCpManualCancel" type="button">取消</button>
+          </div>
+        </div>
+
+        <div class="model-tuning" id="cpTuning" hidden>
+          <div class="tune-head">
+            <strong>当前模型</strong>
+            <span class="tune-model"></span>
+            <button class="s-btn pf-mini-btn" id="btnCpProbe" type="button" title="查询端点声明的上下文窗口和输出上限">探测</button>
+          </div>
+          <div class="field">
+            <label for="cpReasoning">思考强度</label>
+            <select id="cpReasoning">
+              <option value="">自动</option><option value="none">关闭</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cpCtxBudget">上下文窗口</label>
+            <input id="cpCtxBudget" type="text" autocomplete="off" spellcheck="false" placeholder="自动">
+            <div class="tune-presets"></div>
+          </div>
+          <div class="field">
+            <label for="cpMaxOutput">最大输出</label>
+            <input id="cpMaxOutput" type="text" autocomplete="off" spellcheck="false" placeholder="自动">
+            <div class="tune-presets"></div>
+          </div>
+          <div class="field" data-dev-only>
+            <label for="cpCompactPercent">压缩阈值</label>
+            <select id="cpCompactPercent" title="按上下文窗口比例整理历史，自动为输出和工具预留空间">
+              <option value="0">自动 · 80%</option>
+              <option value="50">50%</option><option value="55">55%</option><option value="60">60%</option><option value="65">65%</option><option value="70">70%</option><option value="75">75%</option><option value="80">80%</option><option value="85">85%</option><option value="90">90%</option><option value="95">95%</option>
+            </select>
+          </div>
+          <div class="hint" aria-live="polite"></div>
+        </div>
+
+        <div class="pf-foot-bar">
+          <div class="pf-test-group">
+            <button class="s-btn" id="btnCpTest" type="button">测试连接</button>
+            <span class="test-res" id="cpTestRes"></span>
+          </div>
+          <div class="pf-act-group">
+            <button class="s-btn" id="btnCpCancel" type="button">取消</button>
+            <button class="s-btn primary" id="btnCpSave" type="button">创建提供商</button>
+          </div>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <!-- ========== 行为 ========== -->
+    <section class="pane" id="paneBehavior">
+      <div class="sec-t">人格</div>
+      <div class="field persona-card" data-title="人格 提示词 角色 语气">
+        <textarea id="notesText" class="persona-input" rows="5" maxlength="1200"
+          placeholder="留空或「恢复默认」将使用默认人格"></textarea>
+        <div class="persona-foot">
+          <span class="persona-state" id="notesState">—</span>
+          <div class="persona-acts">
+            <button class="s-btn persona-btn" id="notesReset" type="button">恢复默认</button>
+            <button class="s-btn primary persona-btn" id="notesSave" type="button">保存</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec-t" style="margin-top:18px">工作模式</div>
+      <div class="field" data-title="工作模式 调试 排障 通用 技能">
+        <label>Agent 模式</label>
+        <select id="selAgentMode">
+          <option value="general" selected>通用模式</option>
+          <option value="debug">调试排障模式（额外注入 Android 排障工作 SOP）</option>
+        </select>
+        <div class="hint">Agent能力在两种模式下无差异</div>
+      </div>
+
+      <div class="sec-t" style="margin-top:18px">操作权限与审批</div>
+      <div class="field" data-title="操作权限 只读 允许操作 完全权限 免审批 审批 级别 仅可查看">
+        <label>Agent 操作权限</label>
+        <div class="seg" id="agentPermSeg" role="radiogroup" aria-label="Agent 操作权限">
+          <button class="seg-b" type="button" data-perm-mode="readonly" role="radio" aria-checked="false">只读</button>
+          <button class="seg-b on" type="button" data-perm-mode="operate" role="radio" aria-checked="true">允许操作</button>
+          <button class="seg-b seg-warn" type="button" data-perm-mode="auto" role="radio" aria-checked="false">完全权限</button>
+        </div>
+        <div class="hint" id="agentPermHint">允许操作设备与工作区文件，改动设备状态前询问确认</div>
+      </div>
+
+      <div class="field" id="agentApprovalField" style="margin-top:12px" data-title="审批 级别 确认 风险">
+        <label>允许操作时的审批级别</label>
+        <select id="selApproval" title="风险分级：read / navigate / device_mutate / destructive / outbound">
+          <option value="workspace" selected>标准 · 改动设备状态、本机命令与高危操作前询问</option>
+          <option value="full">宽松 · 破坏性操作、外发和高危 Shell 前询问</option>
+        </select>
+      </div>
+
+      <div class="field" style="margin-top:14px">
+        <label>单步超时</label>
+        <select id="selTimeout" title="模型首段响应、流式停滞和审批分别计时。每轮模型请求含重试最多为此值的 5 倍">
+          <option value="30">30 秒</option>
+          <option value="60">60 秒</option>
+          <option value="90" selected>90 秒（默认）</option>
+          <option value="120">120 秒</option>
+        </select>
+      </div>
+
+      <div class="sec-t" style="margin-top:18px">感知</div>
+      <div class="field">
+        <label>取树策略</label>
+        <select id="selTreeStrategy">
+          <option value="fresh" selected>实时读取（默认）</option>
+          <option value="cached">优先复用未变化的快照（最长 500 毫秒）</option>
+        </select>
+        <div class="hint">界面变化事件会立即清除缓存。点击、输入和审批复核始终实时读取。</div>
+        <div class="hint err" id="treeStrategyErr" role="status" hidden>保存失败，取树策略未更改。</div>
+      </div>
+    </section>
+
+    <!-- ========== 设备与连接 ========== -->
+    <section class="pane" id="paneDevice">
+      <div class="s-card" id="androidEntry"><div class="s-row" data-title="Android 模拟器引擎 系统镜像 ADB 下载">
+        <div class="grow"><div class="s-t">模拟器与系统镜像</div><div class="s-sub">按需安装引擎和镜像，管理本机版本</div></div>
+        <button class="s-btn" id="androidManage" type="button">管理</button>
+      </div></div>
+      <details id="componentDownload" class="s-card">
+        <summary class="s-row" data-title="组件下载 断点续传 SHA-256 ZIP">
+          <span class="s-t">组件下载</span>
+          <span id="componentSummary" class="s-sub">手动下载与校验</span>
+        </summary>
+        <div class="component-fields">
+          <label>下载地址<input id="componentUrl" type="url" autocomplete="off" placeholder="https://" spellcheck="false"></label>
+          <label>SHA-256<input id="componentHash" autocomplete="off" placeholder="粘贴发布方提供的 64 位校验值" spellcheck="false"></label>
+          <label><input id="componentZip" type="checkbox"> 校验后解压 ZIP</label>
+          <div class="s-sub">仅保存到下载缓存，不会安装。重启后输入相同校验值和有效链接可继续下载。</div>
+          <progress id="componentProgress" hidden></progress>
+          <div class="s-sub" role="status" id="componentMessage"></div>
+          <div class="s-ctl">
+            <button type="button" class="s-btn" id="componentStart">开始下载</button>
+            <button type="button" class="s-btn" id="componentPause" hidden>暂停</button>
+            <button type="button" class="s-btn" id="componentCancel" hidden>取消下载</button>
+            <button type="button" class="s-btn" id="componentOpen" hidden>打开位置</button>
+          </div>
+        </div>
+      </details>
+
+      <div class="sec-t">路径</div>
+      <div class="s-card">
+        <div class="s-row" data-title="实例目录 instances">
+          <div class="grow"><div class="s-t">实例目录</div><div class="s-sub s-path" id="setAvdHome">—</div></div>
+          <div class="s-ctl" data-storage="instances">
+            <button class="s-btn" type="button" id="btnOpenAvdHome">打开</button>
+            <button class="s-btn" type="button" data-choose>更改</button>
+            <button class="s-btn" type="button" data-default>默认</button>
+          </div>
+        </div>
+        <div class="s-row" data-title="系统镜像目录 images">
+          <div class="grow"><div class="s-t">系统镜像目录</div><div class="s-sub s-path" id="setImages">—</div></div>
+          <div class="s-ctl" data-storage="images">
+            <button class="s-btn" type="button" id="btnOpenImages">打开</button>
+            <button class="s-btn" type="button" data-choose>更改</button>
+            <button class="s-btn" type="button" data-default>默认</button>
+          </div>
+        </div>
+        <div class="s-row" data-title="ADB 路径 platform-tools">
+          <div class="grow"><div class="s-t">ADB 路径</div><div class="s-sub s-path" id="setAdbPath">—</div></div>
+          <div class="s-ctl"><button class="s-btn" id="btnRedetect" type="button">重新检测</button></div>
+        </div>
+        <div class="s-row" data-title="Android SDK 目录 sdk">
+          <div class="grow"><div class="s-t">Android SDK 目录</div><div class="s-sub s-path" id="setSdkRoot">—</div></div>
+          <div class="s-ctl" data-storage="sdk">
+            <button class="s-btn" type="button" id="btnOpenSdk">打开</button>
+            <button class="s-btn" type="button" data-choose>更改</button>
+            <button class="s-btn" type="button" data-default>默认</button>
+          </div>
+        </div>
+        <div class="s-row" id="storageHint"><div class="s-sub" role="status">目录更改会在重启后生效。仅切换位置，不移动文件。</div></div>
+      </div>
+
+    </section>
+    <section class="pane" id="paneProvision">
+      <div class="sec-t">首次启动系统设置</div>
+      <div class="s-card" id="firstBootCard">
+        <div class="s-row" data-title="精简 Google 预装应用 gms 后台 冻结 google apis 首次启动">
+          <div class="grow">
+            <div class="s-t">精简 Google 预装应用</div>
+            <div class="s-sub">仅对 Google APIs 镜像生效；冻结非核心 Google 应用与后台服务</div>
+          </div>
+          <div class="s-ctl"><button class="sw" id="swFbSlimGoogle" type="button" aria-checked="false" aria-label="精简 Google 预装应用"></button></div>
+        </div>
+        <div class="s-row" data-title="飞行模式 airplane mode 首次启动 断网">
+          <div class="grow">
+            <div class="s-t">飞行模式</div>
+            <div class="s-sub">新建实例首次启动就绪后自动开启/关闭飞行模式</div>
+          </div>
+          <div class="s-ctl"><button class="sw" id="swFbAirplane" type="button" aria-checked="false" aria-label="飞行模式"></button></div>
+        </div>
+        <div class="s-row" data-title="系统语言 英语 日语 中文 locale language 首次启动">
+          <div class="grow">
+            <div class="s-t">系统语言</div>
+            <div class="s-sub">新建实例首次启动时自动切换设备显示语言</div>
+          </div>
+          <div class="s-ctl">
+            <select id="selFbLang">
+              <option value="keep">保持镜像默认</option>
+              <option value="zh-CN">简体中文</option>
+              <option value="en-US">English</option>
+              <option value="ja-JP">日本語</option>
+            </select>
+          </div>
+        </div>
+        <div class="s-row" data-title="系统时区 timezone 北京 东京 纽约 UTC 首次启动">
+          <div class="grow">
+            <div class="s-t">系统时区</div>
+            <div class="s-sub">新建实例首次启动时自动设定设备时区</div>
+          </div>
+          <div class="s-ctl">
+            <select id="selFbTz">
+              <option value="keep">保持镜像默认</option>
+              <option value="Asia/Shanghai">北京时间（Asia/Shanghai）</option>
+              <option value="Asia/Tokyo">东京时间（Asia/Tokyo）</option>
+              <option value="America/New_York">纽约时间（America/New_York）</option>
+              <option value="UTC">UTC</option>
+            </select>
+          </div>
+        </div>
+        <div class="s-row" data-title="保持常亮 关闭锁屏 息屏超时 stay awake lockscreen 首次启动">
+          <div class="grow">
+            <div class="s-t">保持常亮并关闭锁屏</div>
+            <div class="s-sub">延长息屏超时并禁用锁屏，减少自动化测试中断</div>
+          </div>
+          <div class="s-ctl"><button class="sw" id="swFbStayAwake" type="button" aria-checked="false" aria-label="保持常亮并关闭锁屏"></button></div>
+        </div>
+      </div>
+
+      <div class="sec-t">预装 APK</div>
+      <div class="s-card" id="preinstallCard">
+        <div class="s-row" data-title="预装软件 预装apk 目录 打开文件夹 刷新 helper.apk 首次启动自动安装">
+          <div class="grow">
+            <div class="s-t">预装 APK 目录</div>
+            <div class="s-sub s-path" id="setPreinstallDir">—</div>
+          </div>
+          <div class="s-ctl">
+            <input type="file" id="inpPreinstallUpload" accept=".apk" multiple hidden>
+            <button class="s-btn" id="btnPreinstallUpload" type="button" hidden>上传 APK</button>
+            <button class="s-btn" id="btnPreinstallRefresh" type="button">刷新</button>
+            <button class="s-btn" id="btnPreinstallOpen" type="button">打开文件夹</button>
+          </div>
+        </div>
+        <div id="preinstallList"></div>
+      </div>
+      <div class="s-hint">将 .apk 放入该目录后「刷新」即可查看或删除；新建实例首次启动时会自动安装列表中的全部软件。</div>
+
+    </section>
+    <section class="pane" id="paneConnection">
+      <div class="sec-t">投屏</div>
+      <div class="s-card">
+        <div class="s-row" data-title="画面参数 码率 帧率 长边 投屏 H.264 档次" title="长边上限、帧率上限、码率与真机常亮/熄屏设置">
+          <div class="grow"><div class="s-t">画面参数</div></div>
+          <div class="s-ctl"><button class="s-btn" id="btnOpenScSet2" type="button">画面设置</button></div>
+        </div>
+        <div class="s-row" data-title="H.264 编码档次 profile baseline main high 软编 延迟" title="Baseline ；High （仅部分硬件编码设备支持）修改后会重连投屏">
+          <div class="grow"><div class="s-t">H.264 编码档次</div></div>
+          <div class="s-ctl">
+            <select id="selH264Profile">
+              <option value="auto">自动（默认）</option>
+              <option value="baseline">Baseline</option>
+              <option value="main">Main</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+        </div>
+        <div class="s-row" data-title="GPU 渲染模式 config.ini" title="在「改配置」中修改，重启实例生效">
+          <div class="grow"><div class="s-t">GPU 渲染模式</div></div>
+          <div class="s-ctl"><span class="s-badge">见实例配置</span></div>
+        </div>
+      </div>
+
+    </section>
+    <section class="pane" id="paneNetwork">
+      <div class="sec-t">代理</div>
+      <div class="s-card">
+        <div class="s-row s-row-proxy" data-title="代理 系统代理透传 自定义代理 proxy 网络 http socks5 测试" title="控制下载、模拟器和选择跟随配置的模型请求">
+          <div class="grow">
+            <div class="s-t">代理</div>
+            <div class="s-sub" id="proxyHint" hidden></div>
+          </div>
+          <div class="proxy-ctl">
+            <div class="proxy-top">
+              <button class="proxy-act" id="btnProxyTest" type="button" hidden>测试</button>
+              <input class="proxy-inp proxy-url" id="inpProxyUrl" type="text" placeholder="http://127.0.0.1:7897" spellcheck="false" autocomplete="off" hidden>
+              <div class="seg" id="proxyModeSeg" role="radiogroup" aria-label="代理模式">
+                <button class="seg-b on" type="button" data-mode="auto" role="radio" aria-checked="true">自动</button>
+                <button class="seg-b" type="button" data-mode="off" role="radio" aria-checked="false">关闭</button>
+                <button class="seg-b" type="button" data-mode="custom" role="radio" aria-checked="false">自定义</button>
+              </div>
+            </div>
+            <div class="proxy-auth" id="proxyAuthRow" hidden>
+              <input class="proxy-inp proxy-cred" id="inpProxyUser" type="text" placeholder="用户名（可选）" spellcheck="false" autocomplete="off">
+              <input class="proxy-inp proxy-cred" id="inpProxyPass" type="password" placeholder="密码（可选）" spellcheck="false" autocomplete="off">
+              <button class="proxy-act proxy-save" id="btnProxySave" type="button">保存</button>
+            </div>
+          </div>
+        </div>
+        <div class="s-row" data-title="模型网络 模型代理 跟随配置 直连 proxy Agent 插件">
+          <div class="grow">
+            <div class="s-t">模型网络</div>
+            <div class="s-sub" id="modelNetworkHint" aria-live="polite">主 Agent 和插件的模型请求跟随上方代理配置</div>
+          </div>
+          <div class="seg" id="modelNetworkSeg" role="radiogroup" aria-label="模型网络" aria-describedby="modelNetworkHint">
+            <button class="seg-b on" type="button" data-mode="follow" role="radio" aria-checked="true">跟随配置</button>
+            <button class="seg-b" type="button" data-mode="direct" role="radio" aria-checked="false">直连</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec-t">WebUI 远程访问</div>
+      <div class="s-card" id="webUiCard">
+        <div class="s-row" data-title="webui 网页 远程访问 局域网 服务器 开关 控制">
+          <div class="grow">
+            <div class="s-t">启用 WebUI 服务 <span class="s-badge" id="webUiBadge">已关闭</span></div>
+            <div class="s-sub" id="webUiSub">开启后可通过浏览器远程查看画面与操控实例（单人自用 / 局域网或服务器）</div>
+          </div>
+          <div class="s-ctl">
+            <button class="sw" id="swWebUiEnable" type="button" aria-checked="false" aria-label="启用 WebUI 服务"></button>
+          </div>
+        </div>
+        <div class="s-row s-row-webui" data-title="webui 监听范围 本机 局域网 服务器 端口 port 0.0.0.0 127.0.0.1">
+          <div class="grow">
+            <div class="s-t">监听范围与端口</div>
+            <div class="s-sub">仅本机适合配合 SSH 转发；局域网/服务器允许同网段或公网反代访问</div>
+          </div>
+          <div class="webui-ctl">
+            <div class="seg" id="webUiBindSeg" role="radiogroup" aria-label="WebUI 监听范围">
+              <button class="seg-b on" type="button" data-bind="local" role="radio" aria-checked="true">仅本机</button>
+              <button class="seg-b" type="button" data-bind="lan" role="radio" aria-checked="false">局域网 / 服务器</button>
+            </div>
+            <input class="proxy-inp webui-port-inp" id="inpWebUiPort" type="number" min="1024" max="65535" value="8765" title="监听端口（1024–65535）">
+            <button class="s-btn" id="btnWebUiSave" type="button">应用</button>
+          </div>
+        </div>
+        <div class="s-row s-row-webui" data-title="webui 访问密码 令牌 token 鉴权 安全 登录">
+          <div class="grow">
+            <div class="s-t">访问密码 / 令牌</div>
+            <div class="s-sub">浏览器打开 WebUI 与 WebSocket 连接前必须验证此令牌</div>
+          </div>
+          <div class="webui-ctl">
+            <input class="proxy-inp webui-tok-inp" id="inpWebUiToken" type="password" placeholder="留空开启时自动生成" spellcheck="false" autocomplete="off">
+            <button class="s-btn" id="btnWebUiToggleTok" type="button">显示</button>
+            <button class="s-btn" id="btnWebUiCopyTok" type="button">复制</button>
+            <button class="s-btn" id="btnWebUiRegenTok" type="button" title="重新生成随机令牌并使旧登录失效">重置</button>
+          </div>
+        </div>
+        <div class="s-row s-row-webui" id="webUiUrlsRow" data-title="webui 访问地址 url 浏览器 打开 复制" hidden>
+          <div class="grow">
+            <div class="s-t">访问地址 <span class="s-sub" id="webUiClients" style="display:inline;margin-left:6px"></span></div>
+            <div class="webui-urls" id="webUiUrls"></div>
+          </div>
+        </div>
+        <div class="s-row" data-title="mcp 端点 streamable http 外部客户端 反向暴露 claude desktop">
+          <div class="grow">
+            <div class="s-t">开放 MCP 端点（<code>/mcp</code>） <span class="s-badge" id="webUiMcpBadge">未开启</span></div>
+            <div class="s-sub">在 WebUI 同端口挂载标准 Streamable HTTP MCP 服务（共用上方访问令牌），供跨机器或不支持终端的客户端接入</div>
+          </div>
+          <div class="s-ctl">
+            <button class="sw" id="swWebUiMcp" type="button" aria-checked="false" aria-label="开放 MCP 端点"></button>
+          </div>
+        </div>
+        <div class="s-row s-row-webui" id="webUiMcpRow" data-title="mcp 地址 配置 json 复制" hidden>
+          <div class="grow">
+            <div class="s-t">MCP 接入地址</div>
+            <div class="webui-url-row" style="margin-top:6px">
+              <span class="webui-url-tx" id="webUiMcpUrl">—</span>
+              <button class="s-btn" id="btnWebUiCopyMcpUrl" type="button">复制地址</button>
+              <button class="s-btn primary" id="btnWebUiCopyMcpCfg" type="button">复制 MCP JSON</button>
+            </div>
+          </div>
+        </div>
+        <div class="s-row" id="webUiErrRow" hidden>
+          <div class="grow"><div class="s-sub err" id="webUiErr"></div></div>
+        </div>
+      </div>
+      <div class="sec-t">外部 Agent</div>
+      <div class="s-card" id="externalAgentCard">
+        <div class="s-row" data-title="外部 Agent CLI MCP 连接权限">
+          <div class="grow">
+            <div class="s-t">允许外部 Agent 接入 <span class="s-badge" id="externalAgentBadge">已开启</span></div>
+            <div class="s-sub" id="externalAgentSub">仅限设备操作，不会读取主 Agent 会话</div>
+          </div>
+          <div class="s-ctl"><button class="sw" id="swExternalEnable" type="button" aria-checked="true" aria-label="允许外部 Agent 接入"></button></div>
+        </div>
+        <div class="s-row" data-title="外部 Agent 设备控制 点击 输入 滑动 审批">
+          <div class="grow"><div class="s-t">设备控制</div><div class="s-sub">点击、输入和滑动仍按每次操作确认</div></div>
+          <span class="s-badge is-pack">需确认</span>
+        </div>
+        <div class="s-row" data-title="外部 Agent Shell APK 安装 高风险权限">
+          <div class="grow"><div class="s-t">高风险操作</div><div class="s-sub">默认关闭，开启后允许 Shell 或安装 APK</div></div>
+          <div class="s-ctl external-risk-ctl">
+            <button class="s-btn" id="btnExternalShell" type="button">Shell：关闭</button>
+            <button class="s-btn" id="btnExternalInstall" type="button">安装：关闭</button>
+          </div>
+        </div>
+        <div class="s-row" id="externalAgentClientsRow" data-title="外部 Agent 连接数">
+          <div class="grow"><div class="s-t">当前连接</div><div class="s-sub" id="externalAgentClients">—</div></div>
+          <div class="s-ctl"><button class="s-btn" id="btnExternalRevoke" type="button">撤销连接</button></div>
+        </div>
+      </div>
+      <div class="s-hint">跨机器使用 WebCodecs 投屏时，请通过 HTTPS 反向代理（如 Caddy 或 Nginx）访问，或用 SSH 将端口转发到 localhost。服务器无桌面启动可附加参数 <code>--web --headless --lan</code>。</div>
+    </section>
+
+    <!-- ========== 数据与存储 ========== -->
+    <section class="pane" id="paneData">
+      <div class="sec-t">存储</div>
+      <div class="s-card">
+        <div class="s-row" data-title="数据目录 appdata 配置 agent.json">
+          <div class="grow"><div class="s-t">数据目录</div><div class="s-sub s-path" id="setDataDir">—</div></div>
+          <div class="s-ctl"><button class="s-btn" id="btnOpenDataDir" type="button">打开</button></div>
+        </div>
+        <div class="s-row" data-title="工作区 shots sessions logs files">
+          <div class="grow"><div class="s-t">工作区</div><div class="s-sub s-path" id="setWorkDir">—</div></div>
+          <div class="s-ctl"><button class="s-btn" id="btnOpenWorkDir" type="button">打开</button></div>
+        </div>
+        <div class="s-row" data-title="下载目录 fetch 附件 apk" title="Agent 下载的文件存放于此">
+          <div class="grow"><div class="s-t">下载目录</div></div>
+          <div class="s-ctl"><button class="s-btn" id="btnOpenDl" type="button">打开</button></div>
+        </div>
+      </div>
+
+      <div class="sec-t">安全</div>
+      <div class="s-card">
+        <div class="s-row" data-title="API Key 存放 明文 本机">
+          <div class="grow"><div class="s-t">API Key 存放方式</div><div class="s-sub" title="不进日志，也不会回传到界面">密钥以明文保存在数据目录的 agent.json 中，用于向所配置的服务认证</div></div>
+          <div class="s-ctl"><span class="s-badge">本机明文</span></div>
+        </div>
+        <div class="s-row" data-title="诊断快照 日志 截图 排查" title="打开调试面板查看 Logcat、崩溃记录和设备信息">
+          <div class="grow"><div class="s-t">调试面板</div></div>
+          <div class="s-ctl"><button class="s-btn" id="btnToDbg" type="button">去调试面板</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 插件 ========== -->
+    <section class="pane" id="panePlugins">
+      <div class="sec-t">已安装</div>
+      <div class="s-hint plug-mem-hint" id="plugMemHint" hidden></div>
+      <div class="s-card" id="plugList"></div>
+      <div class="s-hint" id="plugEmpty">暂无插件，点击下方「安装」选择插件目录。</div>
+
+      <div class="sec-t">安装与管理</div>
+      <div class="s-card">
+        <div class="s-row" data-title="插件目录 plugins manifest">
+          <div class="grow"><div class="s-t">插件目录</div><div class="s-sub s-path" id="setPlugDir">—</div></div>
+          <div class="s-ctl">
+            <button class="s-btn" id="btnPlugInstall" type="button" title="选择包含 manifest.json 的插件目录">安装</button>
+            <button class="s-btn" id="btnPlugRefresh" type="button">刷新</button>
+            <button class="s-btn" id="btnOpenPlugDir" type="button">打开</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== MCP 扩展服务 ========== -->
+    <section class="pane" id="paneMcp">
+      <div class="sec-t">已配置的 MCP 服务<span class="sec-hint" id="mcpCount"></span></div>
+      <div class="s-card" id="mcpList"></div>
+      <div class="s-hint" id="mcpEmpty">暂未配置 MCP 服务。可通过下方「添加服务」或「导入 JSON」接入标准 MCP，启用后工具会自动暴露给 Agent。</div>
+
+      <div class="mcp-bar">
+        <button class="s-btn primary" id="btnMcpAdd" type="button">添加服务</button>
+        <button class="s-btn" id="btnMcpImportToggle" type="button">导入 JSON</button>
+        <button class="s-btn" id="btnMcpRefresh" type="button">刷新状态</button>
+        <span class="sp"></span>
+        <button class="s-btn" id="btnMcpOpenCfg" type="button">打开配置目录</button>
+      </div>
+
+      <!-- 添加 / 编辑表单 -->
+      <div class="prov-form mcp-form" id="mcpForm">
+        <div class="pf-head">
+          <span class="pf-dot"></span>
+          <span id="mcpFormTitle">添加 MCP 服务</span>
+          <span class="sp"></span>
+          <button class="pf-cancel" id="mcpFormCancel" type="button" title="收起">×</button>
+        </div>
+
+        <div class="field">
+          <label>服务名称</label>
+          <input id="mcpInpName" placeholder="例如 filesystem、github、docs" spellcheck="false" autocomplete="off">
+        </div>
+
+        <div class="field" style="margin-top:10px">
+          <label>传输方式</label>
+          <div class="seg" id="mcpTransSeg" role="radiogroup" aria-label="MCP 传输方式">
+            <button class="seg-b on" type="button" data-transport="stdio" role="radio" aria-checked="true">stdio（本地命令）</button>
+            <button class="seg-b" type="button" data-transport="http" role="radio" aria-checked="false">Streamable HTTP（远程 URL）</button>
+          </div>
+        </div>
+
+        <div id="mcpStdioFields">
+          <div class="field" style="margin-top:10px">
+            <label>启动命令</label>
+            <input id="mcpInpCmd" placeholder="npx / uvx / node / python / 可执行文件路径" spellcheck="false" autocomplete="off">
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label>启动参数 <span class="sec-hint">每行一个参数</span></label>
+            <textarea id="mcpInpArgs" rows="3" spellcheck="false" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;D:/work"></textarea>
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label>环境变量（可选）<span class="sec-hint">每行 KEY=VALUE</span></label>
+            <textarea id="mcpInpEnv" rows="2" spellcheck="false" placeholder="GITHUB_TOKEN=ghp_xxx"></textarea>
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label>工作目录（可选）</label>
+            <input id="mcpInpCwd" placeholder="留空默认继承宿主目录" spellcheck="false" autocomplete="off">
+          </div>
+        </div>
+
+        <div id="mcpHttpFields" hidden>
+          <div class="field" style="margin-top:10px">
+            <label>服务端点 URL</label>
+            <input id="mcpInpUrl" placeholder="http://127.0.0.1:3000/mcp 或 https://..." spellcheck="false" autocomplete="off">
+          </div>
+          <div class="field" style="margin-top:10px">
+            <label>请求头（可选）<span class="sec-hint">每行 Key: Value</span></label>
+            <textarea id="mcpInpHeaders" rows="2" spellcheck="false" placeholder="Authorization: Bearer sk-..."></textarea>
+          </div>
+        </div>
+
+        <div class="mcp-form-opt">
+          <div class="grow">
+            <div class="s-t">按 Agent 权限审批工具调用（只读或标准审批）</div>
+            <div class="s-sub">开启后，Agent 调用该 MCP 服务的工具前会弹出确认</div>
+          </div>
+          <button class="sw" id="swMcpApprove" type="button" aria-checked="true" aria-label="按 Agent 权限审批工具调用"></button>
+        </div>
+
+        <div class="hint err" id="mcpFormErr" hidden></div>
+        <div class="mcp-form-btns">
+          <button class="s-btn" id="btnMcpFormCancel2" type="button">取消</button>
+          <button class="s-btn primary" id="btnMcpSave" type="button">保存并连接</button>
+        </div>
+      </div>
+
+      <!-- 标准 mcpServers JSON 导入 -->
+      <div class="prov-form mcp-form" id="mcpImportBox">
+        <div class="pf-head">
+          <span class="pf-dot"></span>
+          <span>导入标准 MCP JSON（支持 Claude / Cursor / VS Code 格式）</span>
+          <span class="sp"></span>
+          <button class="pf-cancel" id="mcpImportClose" type="button" title="收起">×</button>
+        </div>
+        <div class="field">
+          <textarea id="mcpImportText" rows="7" spellcheck="false" placeholder='{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:/work"]
+    }
+  }
+}'></textarea>
+        </div>
+        <div class="hint err" id="mcpImportErr" hidden></div>
+        <div class="mcp-form-btns">
+          <button class="s-btn" id="btnMcpImportCancel" type="button">取消</button>
+          <button class="s-btn primary" id="btnMcpImportRun" type="button">导入并连接</button>
+        </div>
+      </div>
+
+      <div class="sec-t" style="margin-top:18px">配置文件</div>
+      <div class="s-card">
+        <div class="s-row" data-title="mcp 配置文件 mcp.json">
+          <div class="grow"><div class="s-t">配置文件路径</div><div class="s-sub s-path" id="mcpCfgPath">—</div></div>
+        </div>
+      </div>
+      <div class="s-hint">已连接的 MCP 工具会以 <code>mcp__服务名__工具名</code> 注入模型工具表。</div>
+    </section>
+
+    <!-- ========== 技能（SKILL.md） ========== -->
+    <section class="pane" id="paneSkills">
+      <div class="sec-t">按需技能（Skills）<span class="sec-hint" id="skillsCount"></span></div>
+      <div class="s-card" id="skillsList"></div>
+      <div class="s-hint" id="skillsEmpty" hidden>暂无可用技能。</div>
+
+      <div class="mcp-bar">
+        <button class="s-btn primary" id="btnSkillAdd" type="button">新建技能</button>
+        <button class="s-btn" id="btnSkillRefresh" type="button">刷新列表</button>
+        <span class="sp"></span>
+        <button class="s-btn" id="btnSkillsOpenDir" type="button">打开技能目录</button>
+      </div>
+
+      <!-- 新建 / 编辑 SKILL.md 表单 -->
+      <div class="prov-form mcp-form" id="skillForm">
+        <div class="pf-head">
+          <span class="pf-dot"></span>
+          <span id="skillFormTitle">新建技能（SKILL.md）</span>
+          <span class="sp"></span>
+          <button class="pf-cancel" id="skillFormCancel" type="button" title="收起">×</button>
+        </div>
+        <div class="field">
+          <label>技能 ID <span class="sec-hint">英文/数字/连字符，如 app-wechat</span></label>
+          <input id="skillInpId" placeholder="app-wechat 或 android-custom" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="field" style="margin-top:10px">
+          <label>一句话触发描述 <span class="sec-hint">常驻在目录中，告诉 Agent 什么时候读这份技能</span></label>
+          <input id="skillInpDesc" placeholder="例如：微信专属操作指南：搜联系人、发消息、处理弹窗" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="field" style="margin-top:10px">
+          <label>技能正文（Markdown）</label>
+          <textarea id="skillInpBody" rows="10" spellcheck="false" placeholder="# 应用操作指南&#10;&#10;## 深链与常用路径&#10;- ..."></textarea>
+        </div>
+        <div class="hint err" id="skillFormErr" hidden></div>
+        <div class="mcp-form-btns">
+          <button class="s-btn" id="btnSkillFormCancel2" type="button">取消</button>
+          <button class="s-btn primary" id="btnSkillSave" type="button">保存技能</button>
+        </div>
+      </div>
+
+      <div class="sec-t" style="margin-top:18px">技能目录（兼容开放 SKILL.md 标准）</div>
+      <div class="s-card">
+        <div class="s-row" data-title="技能目录 skills SKILL.md">
+          <div class="grow"><div class="s-t">自定义技能目录</div><div class="s-sub s-path" id="skillsDirPath">—</div></div>
+        </div>
+      </div>
+      <div class="s-hint">可直接将自定义应用技能或 Google <code>android-skills</code> 的 <code>&lt;名称&gt;/SKILL.md</code> 放入该目录，同名自动覆盖内置版本。</div>
+
+      <div class="sec-t" style="margin-top:20px" id="skillExportSec">
+        导出 Qgenie 操控技能到外部 AI 工具（<code>qgenie ctl</code> 热通道）
+        <span class="sec-hint" id="ctlStatusBadge">检测中…</span>
+      </div>
+      <div class="s-card">
+        <div class="s-row" data-title="qgenie ctl 命令行 热通道 cli 路径 导出 skill">
+          <div class="grow">
+            <div class="s-t">本地热通道 CLI</div>
+            <div class="s-sub s-path" id="ctlExePath">—</div>
+          </div>
+          <div class="s-ctl">
+            <button class="s-btn" id="btnCopyCtlExe" type="button">复制命令</button>
+            <button class="s-btn" id="btnCopySkillMd" type="button">复制 SKILL.md</button>
+          </div>
+        </div>
+        <div id="skillExportList"></div>
+      </div>
+      <div class="mcp-bar">
+        <button class="s-btn primary" id="btnSkillExportAll" type="button">一键安装到全部 5 个工具</button>
+        <button class="s-btn" id="btnSkillExportCustom" type="button">导出到自定义目录…</button>
+        <button class="s-btn" id="btnSkillExportRefresh" type="button">刷新状态</button>
+      </div>
+      <div class="s-hint" id="skillExportMsg">导出后，Claude Code / Cursor / Codex / DeepSeek Harness / 反重力 可直接通过 <code>Qgenie ctl</code> 零常驻 Token 调用 25ms 控件树、点按滑输入、装包、截图与 Logcat（无需开启 WebUI）。</div>
+    </section>
+
+    <!-- ========== 关于 ========== -->
+    <section class="pane" id="paneAbout">
+      <div class="s-card s-about">
+        <div class="s-logo"><img src="logo.png" alt="Qgenie"></div>
+        <div class="grow">
+          <div class="s-about-name">Qgenie</div>
+          <div class="s-about-ver" id="aboutVer">版本 —</div>
+        </div>
+      </div>
+      <div class="s-card">
+        <div class="s-kv">
+          <dt>加速器</dt><dd id="aboutAccel">—</dd>
+          <dt>GPU</dt><dd id="aboutGpu">—</dd>
+          <dt>运行时</dt><dd id="aboutRuntime">—</dd>
+          <dt>画面协议</dt><dd>scrcpy-server · H.264 / WebCodecs</dd>
+          <dt>开源许可</dt><dd>MIT · 含 scrcpy（Apache-2.0）</dd>
+        </div>
+      </div>
+      <div class="s-hint">仅供学习参考。</div>
+    </section>
+
+    <!-- ========== 插件独立设置栏（启用声明了 surfaces.settings 的插件后动态接入） ========== -->
+    <section class="pane" id="paneWorkshop" aria-label="应用工坊">
+      <div class="s-card" id="workKit"><div class="s-row" data-title="APK 开发环境 编译 JDK Gradle 自检">
+        <div class="grow"><div class="s-t">APK 开发环境</div><div class="s-sub" id="devKitStatus">按需安装，完成后自动编译测试 APK</div></div>
+        <button type="button" class="s-btn" id="devKit">准备环境</button>
+      </div></div>
+      <header class="library-head">
+        <div><h2>我的应用</h2><span class="s-sub" id="workshopCount"></span></div>
+        <input id="workSearch" type="search" aria-label="搜索应用或包名" placeholder="搜索应用或包名" autocomplete="off">
+      </header>
+      <div class="work-tabs" role="group" aria-label="作品类型">
+        <button data-tab="apps" aria-pressed="true">应用</button>
+        <button data-tab="drafts" aria-pressed="false">草稿</button>
+        <span></span><button id="workRefresh">刷新</button>
+      </div>
+      <div id="workshopStatus" role="status"></div>
+      <div id="workshopList"></div>
+      <div class="work-tools"><span>添加到聊天草稿</span><button class="s-btn" id="workCrop">框选画面</button><button class="s-btn" id="workDemo">录制手势</button></div>
+    </section>
+    <section class="pane pane-plug-set" id="panePlugSet">
+      <iframe class="plug-set-frame" id="plugSetFrame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="插件设置"></iframe>
+    </section>
+
+    </div>
+
+  </div>
+</section>
+
+<!-- 插件窗口。
+     iframe 只有 sandbox="allow-scripts"，**没有 allow-same-origin**：
+     插件的来源是不透明来源，拿不到父页面 DOM、拿不到 localStorage、
+     也拿不到 window.__TAURI__。它和宿主之间唯一的通道就是下面这段 postMessage。 -->
+<div class="mask" id="plugMask"></div>
+<div class="plug-win" id="plugWin" role="dialog" aria-modal="true" aria-label="插件">
+  <div class="plug-head">
+    <div class="plug-name" id="plugTitle">插件</div>
+    <div class="plug-id" id="plugId">—</div>
+    <div class="plug-status" id="plugStatus"></div>
+    <button class="set-x" id="plugClose" title="关闭" type="button">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </div>
+  <iframe class="plug-frame" id="plugFrame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="插件界面"></iframe>
+</div>
+
+<!-- 授权页。从插件行或启用开关打开。
+     层级压在设置窗和插件窗之上：它可能是在插件窗口开着时点的「授权」，
+     被自己打开的那个窗口盖住会让人以为按钮没反应。 -->
+<div class="mask" id="apprMask"></div>
+<div class="appr-win" id="apprWin" role="dialog" aria-modal="true" aria-labelledby="apprTitle">
+  <div class="appr-head">
+    <div class="grow">
+      <div class="plug-name" id="apprTitle">授权</div>
+      <div class="plug-id" id="apprSub">—</div>
+    </div>
+    <button class="set-x" id="apprClose" title="关闭" type="button">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </div>
+  <div class="appr-body" id="apprBody"></div>
+  <div class="appr-foot">
+    <label class="appr-all"><input type="checkbox" id="apprAll"> 全选</label>
+    <div class="s-hint" id="apprHint"></div>
+    <button class="s-btn" id="apprCancel" type="button">取消</button>
+    <button class="s-btn primary" id="apprOk" type="button">保存授权</button>
+  </div>
+</div>
+
+<!-- 插件详情页。P5-3 要求"一处看全"：来源、版本、能力、数据、日志、崩溃、卸载。
+     调用记录（P5-2）也放这里——它和"权限声明了用没用"是同一个判断场景。 -->
+<div class="mask" id="detMask"></div>
+<div class="det-win" id="detWin" role="dialog" aria-modal="true" aria-labelledby="detTitle">
+  <div class="det-head">
+    <div class="grow">
+      <div class="plug-name" id="detTitle">插件详情</div>
+      <div class="plug-id" id="detSub">—</div>
+    </div>
+    <button class="set-x" id="detClose" title="关闭" type="button">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </div>
+  <div class="det-body" id="detBody"></div>
+  <div class="det-foot">
+    <button class="s-btn" id="detAuth" type="button" hidden>授权</button>
+    <button class="s-btn" id="detReload" type="button" hidden>重载</button>
+    <button class="s-btn" id="detExport" type="button">导出数据</button>
+    <button class="s-btn plug-danger" id="detClearData" type="button" hidden>清数据</button>
+    <button class="s-btn" id="detOpenLog" type="button">打开日志</button>
+    <button class="s-btn plug-danger" id="detUninstall" type="button">卸载</button>
+    <div class="sp"></div>
+    <button class="s-btn" id="detToggle" type="button">禁用</button>
+  </div>
+</div>
+
+<div class="mask" id="archiveMask"></div>
+<section class="replay-win" id="archiveWin" role="dialog" aria-modal="true" aria-labelledby="archiveTitle">
+  <header class="replay-head">
+    <strong id="archiveTitle">会话选择</strong>
+    <span id="archiveDevice" class="plug-name grow"></span>
+    <button id="archiveSwitch" class="s-btn primary" type="button" disabled>切换到此会话</button>
+    <button class="set-x" id="archiveClose" type="button" aria-label="关闭会话选择">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <div class="archive-body">
+    <div class="archive-nav">
+      <input type="search" id="archiveSearch" placeholder="搜索任务或日期" aria-label="搜索任务或归档日期">
+      <div id="archiveList"></div>
+    </div>
+    <div class="archive-content">
+      <div id="archiveMeta" hidden></div>
+      <div id="archiveNotice" role="status"></div>
+      <div id="archiveChat" class="agent" tabindex="0" aria-label="归档对话"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 回放：历史轮的时间轴。
+     日志只存控件树引用（nodes_ref），节点本体按需从 sessions/<avd>/nodes/ 读；
+     不预加载，否则 332 步的会话会一次拉几十 MB。 -->
+<div class="mask" id="replayMask"></div>
+<div class="replay-win" id="replayWin" role="dialog" aria-modal="true" aria-labelledby="replayTitle">
+  <div class="replay-head">
+    <div class="grow">
+      <div class="plug-name" id="replayTitle">回放</div>
+      <div class="plug-id" id="replaySub">—</div>
+    </div>
+    <button class="set-x" id="replayClose" title="关闭" type="button">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </div>
+  <div class="replay-body">
+    <div class="replay-stage">
+      <div class="replay-screen" id="replayScreen">
+        <div class="replay-ph-empty" id="replayEmpty">这一步没有控件树快照</div>
+      </div>
+      <div class="replay-info">
+        <div class="replay-step-t" id="replayStepTitle">—</div>
+        <div class="replay-step-meta" id="replayStepMeta"></div>
+        <pre class="replay-detail" id="replayStepDetail"></pre>
+      </div>
+    </div>
+    <div class="replay-side" id="replaySide"></div>
+  </div>
+  <div class="replay-foot">
+    <button class="s-btn" id="replayPrev" type="button">上一步</button>
+    <input type="range" id="replayRange" min="0" max="0" value="0">
+    <span class="replay-count" id="replayCount">0 / 0</span>
+    <button class="s-btn" id="replayNext" type="button">下一步</button>
+  </div>
+</div>
+
+<div class="modal-win" role="dialog" aria-label="新建或配置实例" id="cfgWin" data-mode="new">
+  <header class="mw-head" id="cfgHead">
+    <div class="mw-title" id="cfgTitle">新建/绑定实例</div>
+    <div class="mw-sub" id="cfgSub"></div>
+    <div class="sp"></div>
+    <button class="mw-close" id="cfgClose" aria-label="关闭" title="关闭">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </header>
+  <div class="mw-body">
+    <div class="cfg-kind-bar" id="cfgKindBar">
+      <div class="seg" id="cfgKindSeg" role="radiogroup" aria-label="实例来源">
+        <button class="seg-b on" type="button" data-kind="local" role="radio" aria-checked="true">新建本地实例</button>
+        <button class="seg-b" type="button" data-kind="remote" role="radio" aria-checked="false">绑定远程 ADB</button>
+      </div>
+    </div>
+
+    <div id="cfgLocalPane">
+    <div class="mw-note" id="cfgNote">硬件参数改动需重启实例生效</div>
+
+    <div class="probe" id="probeStrip">
+      <div class="probe-head">
+        <span class="probe-title">环境探测</span>
+        <span class="probe-sdk mono" id="probeSdk"></span>
+        <button class="probe-re" id="btnReprobe" type="button">重新探测</button>
+      </div>
+      <div class="probe-body" id="probeBody">探测中…</div>
+      <div class="probe-warn" id="probeWarn" hidden></div>
+    </div>
+
+    <section class="sec">
+      <div class="row2">
+        <div class="field">
+          <label>名称<span class="field-err" id="nameHint"></span></label>
+          <input id="inpName" value="agent-01" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="field">
+          <label>设备型号</label>
+          <select id="selModel">
+            <option value="1080,2400,420">Pixel 8 · 1080×2400</option>
+            <option value="1280,2856,495">Pixel 9 Pro · 1280×2856</option>
+            <option value="1080,1920,400">通用 1080p · 1080×1920</option>
+            <option value="720,1280,320">轻量 720p · 720×1280</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" id="imgSec">
+      <div class="sec-t repo-line">系统镜像<button type="button" class="s-btn" id="imgOnline">下载与管理</button></div>
+      <div class="img-grid" id="imgGrid">
+        <button class="img-card active" type="button" data-tag="google_apis" data-api="36">
+          <div class="img-head">
+            <span class="t">Google APIs</span>
+            <span class="img-st" data-st="google_apis"></span>
+          </div>
+          <div class="s">标准版 · 含 Google 服务</div>
+        </button>
+        <button class="img-card" type="button" data-tag="default" data-api="36">
+          <div class="img-head">
+            <span class="t">AOSP 纯净版</span>
+            <span class="img-st" data-st="default"></span>
+          </div>
+          <div class="s">不含 Google 服务</div>
+        </button>
+        <button class="img-card" id="imgOther" type="button" aria-controls="imgChooser">
+          <div class="img-head"><span class="t">其他镜像</span></div>
+          <div class="s">指定版本或本地目录</div>
+        </button>
+      </div>
+      <div id="imgChooser" hidden>
+        <div class="field">
+          <label for="imgSelect">镜像版本</label>
+          <div class="img-select-row">
+            <select id="imgSelect"></select>
+            <button type="button" class="s-btn" id="imgImport">导入目录</button>
+          </div>
+        </div>
+        <div class="hint" id="imgSource"></div>
+        <div class="hint" id="imgGuide">请选择可信的 x86_64 Android Emulator 镜像目录。仅保存引用，请勿移动或删除原目录。</div>
+        <div id="imgError" role="alert"></div>
+      </div>
+      <div class="img-opt-row" id="slimGoogleRow">
+        <div class="grow">
+          <div class="t">精简 Google 预装应用</div>
+          <div class="s">首次启动自动冻结非核心 Google 应用与后台</div>
+        </div>
+        <button class="sw" id="swCfgSlimGoogle" type="button" aria-checked="false" aria-label="精简 Google 预装应用"></button>
+      </div>
+      <div class="hint img-miss-hint" id="imgHint" hidden></div>
+    </section>
+
+    <section class="sec" id="hwSec">
+      <div class="sec-t">高级选项</div>
+      <div class="row3">
+        <div class="field">
+          <label>内存</label>
+          <select id="selMem">
+            <option value="2048">2 GB</option>
+            <option value="4096" selected>4 GB</option>
+            <option value="6144">6 GB</option>
+            <option value="8192">8 GB</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>磁盘</label>
+          <select id="selDisk">
+            <option value="4">4 GB</option>
+            <option value="8" selected>8 GB</option>
+            <option value="16">16 GB</option>
+            <option value="32">32 GB</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>GPU</label>
+          <select id="selGpu">
+            <option value="host" selected>host</option>
+            <option value="swiftshader">swiftshader</option>
+            <option value="off">关闭</option>
+          </select>
+        </div>
+      </div>
+      <div class="row2" style="margin-top:10px">
+        <div class="field">
+          <label>CPU 核数</label>
+          <select id="selCores">
+            <option value="2">2</option>
+            <option value="4" selected>4</option>
+            <option value="6">6</option>
+            <option value="8">8</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>SELinux</label>
+          <select id="selSel">
+            <option value="0" selected>enforcing</option>
+            <option value="1">permissive</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" id="fbSec">
+      <div class="sec-t">首次启动系统设置</div>
+      <div class="img-opt-row">
+        <div class="grow">
+          <div class="t">安装并启用感知助手</div>
+          <div class="s">首次启动时安装 helper.apk 并尝试开启无障碍服务，供 Agent 读取界面文字和操作控件。关闭后使用基础感知。</div>
+        </div>
+        <button class="sw" id="swCfgHelper" type="button" role="switch" aria-checked="true" aria-label="安装并启用感知助手"></button>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>系统语言</label>
+          <select id="selCfgFbLang">
+            <option value="keep">保持镜像默认</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="en-US">English</option>
+            <option value="ja-JP">日本語</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>系统时区</label>
+          <select id="selCfgFbTz">
+            <option value="keep">保持镜像默认</option>
+            <option value="Asia/Shanghai">北京时间（Asia/Shanghai）</option>
+            <option value="Asia/Tokyo">东京时间（Asia/Tokyo）</option>
+            <option value="America/New_York">纽约时间（America/New_York）</option>
+            <option value="UTC">UTC</option>
+          </select>
+        </div>
+      </div>
+      <div class="cfg-fb-switches">
+        <div class="img-opt-row">
+          <div class="grow">
+            <div class="t">飞行模式</div>
+            <div class="s">首次启动时按此开关开启或关闭飞行模式</div>
+          </div>
+          <button class="sw" id="swCfgFbAirplane" type="button" aria-checked="false" aria-label="飞行模式"></button>
+        </div>
+        <div class="img-opt-row">
+          <div class="grow">
+            <div class="t">保持常亮并关闭锁屏</div>
+            <div class="s">延长息屏超时并禁用锁屏</div>
+          </div>
+          <button class="sw" id="swCfgFbStayAwake" type="button" aria-checked="false" aria-label="保持常亮并关闭锁屏"></button>
+        </div>
+      </div>
+    </section>
+    </div>
+
+    <div id="cfgRemotePane" hidden>
+      <section class="sec">
+        <div class="field">
+          <label>名称<span class="field-err" id="remNameHint"></span></label>
+          <input id="inpRemName" placeholder="例如 remote-01 或 云手机" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label>远程 ADB 地址</label>
+          <div class="rem-addr-row">
+            <input id="inpRemAddr" placeholder="192.168.1.10:5555 或 adb connect …" spellcheck="false" autocomplete="off" style="flex:1;min-width:0">
+            <button class="btn-ghost rem-test-btn" id="btnRemTest" type="button">测试连接</button>
+          </div>
+          <div class="hint rem-hint" id="remHint" hidden></div>
+        </div>
+      </section>
+      <section class="sec rem-pair-sec" id="remPairSec">
+        <div class="sec-t">Android 11+ 真机无线配对<span class="sec-hint">首次连接无线调试需先配对</span></div>
+        <div class="rem-pair-row">
+          <input id="inpPairAddr" placeholder="配对地址，如 192.168.1.10:37123" spellcheck="false" autocomplete="off" style="flex:1.4;min-width:0">
+          <input id="inpPairCode" placeholder="6 位配对码" maxlength="12" spellcheck="false" autocomplete="off" style="flex:0.8;min-width:96px">
+          <button class="btn-ghost rem-test-btn" id="btnRemPair" type="button">配对</button>
+        </div>
+        <div class="hint rem-hint" id="pairHint" hidden></div>
+        <div class="hint" style="margin-top:6px">路径：手机「设置 → 开发者选项 → 无线调试 → 使用配对码配对设备」。配对成功后，在上方填入无线调试主页的 IP 与端口连接即可；USB 直连真机会自动出现在左侧「真机」分组，无需手动绑定。</div>
+      </section>
+    </div>
+  </div>
+  <footer class="mw-foot">
+    <div class="cost" id="cost"><b>4 GB</b> 内存 · <b>8 GB</b> 磁盘</div>
+    <button class="btn-ghost" id="cfgCancel" style="display:none">取消</button>
+    <button class="btn-ghost" id="btnCreateOnly">仅创建</button>
+    <button class="btn-create" id="btnCreate">创建并启动</button>
+  </footer>
+</div>
+
+<!-- 占用监控 -->
+<div class="modal-win" role="dialog" aria-label="占用监控" id="monWin">
+  <header class="mw-head" id="monHead">
+    <div class="mw-title">占用监控</div>
+    <div class="mw-sub" id="monSub"></div>
+    <div class="sp"></div>
+    <button class="mw-close" id="monClose" aria-label="关闭" title="关闭">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </header>
+  <div class="mw-body">
+    <div class="mon-grid">
+      <div class="mon-card">
+        <div class="mon-k">CPU</div>
+        <div class="mon-v" id="mCpu">—<small>%</small></div>
+        <div class="mon-bar"><i id="bCpu" style="width:0%"></i></div>
+      </div>
+      <div class="mon-card">
+        <div class="mon-k">内存</div>
+        <div class="mon-v" id="mMem">—<small>GB</small></div>
+        <div class="mon-bar"><i id="bMem" style="width:0%"></i></div>
+      </div>
+      <div class="mon-card">
+        <div class="mon-k">磁盘</div>
+        <div class="mon-v" id="mDisk">—<small>GB</small></div>
+        <div class="mon-bar"><i id="bDisk" style="width:0%"></i></div>
+      </div>
+      <div class="mon-card">
+        <div class="mon-k">帧率</div>
+        <div class="mon-v" id="mFps">—<small>fps</small></div>
+        <div class="mon-bar"><i id="bFps" style="width:0%"></i></div>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <div class="chart-head"><span class="lg"></span>CPU 占用 · 最近 60 秒</div>
+      <svg class="chart" id="chart" viewBox="0 0 300 88" preserveAspectRatio="none">
+        <path id="chartArea" d=""></path>
+        <path id="chartPath" fill="none" stroke-width="1.5" stroke-linejoin="round" d=""></path>
+      </svg>
+    </div>
+  </div>
+  <footer class="mw-foot">
+    <div class="cost">采样间隔 <b>1s</b> · CPU/内存取自宿主 qemu 进程，磁盘取自设备 /data</div>
+  </footer>
+</div>
+
+<div class="modal-win" role="dialog" aria-label="画面设置" id="scWin">
+  <header class="mw-head" id="scHead">
+    <div class="mw-title">画面设置</div>
+    <div class="mw-sub" id="scSub"></div>
+    <div class="sp"></div>
+    <button class="mw-close" id="scClose" aria-label="关闭" title="关闭">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </header>
+  <div class="mw-body">
+    <section class="sec">
+      <div class="sec-t">当前状态<span class="sec-hint" id="scLive">未连接</span></div>
+      <div class="sc-stats">
+        <div><b>设备分辨率</b><span class="mono" id="scDev">—</span></div>
+        <div><b>视频流</b><span class="mono" id="scStream">—</span></div>
+        <div><b>实测帧率</b><span class="mono" id="scFpsNow">—</span></div>
+        <div><b>码率</b><span class="mono" id="scBrNow">—</span></div>
+        <div><b>编码</b><span id="scEncMode">H.264</span></div>
+        <div><b>解码</b><span id="scDecMode">—</span></div>
+      </div>
+      <svg class="sc-spark" id="scSpark" viewBox="0 0 500 24" preserveAspectRatio="none"></svg>
+    </section>
+
+    <section class="sec">
+      <div class="sec-t">清晰度与编码<span class="sec-hint">长边越小越省软编 CPU</span></div>
+      <div class="row3">
+        <div class="field">
+          <label>长边上限</label>
+          <select id="scSize">
+            <option value="0">原生（不压缩）</option>
+            <option value="1920">1920</option>
+            <option value="1080">1080</option>
+            <option value="720">720</option>
+            <option value="540">540</option>
+            <option value="custom">自定义…</option>
+          </select>
+        </div>
+        <div class="field" id="scSizeCustomField" style="display:none">
+          <label>自定义长边</label>
+          <input id="scSizeCustom" type="number" min="240" max="4096" step="2" placeholder="240–4096">
+        </div>
+        <div class="field">
+          <label>最大帧率</label>
+          <select id="scFps">
+            <option value="0">不限</option>
+            <option value="60">60</option>
+            <option value="30">30</option>
+            <option value="24">24</option>
+            <option value="15">15</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>码率 (Mbps)</label>
+          <input id="scBr" type="number" min="0.5" max="50" step="0.5">
+        </div>
+      </div>
+      <div class="field" style="margin-top:10px">
+        <label>H.264 档次</label>
+        <select id="scProfile">
+          <option value="auto">自动（编码器默认）</option>
+          <option value="baseline">Baseline</option>
+          <option value="main">Main</option>
+          <option value="high">High（高压缩 · 需设备支持）</option>
+        </select>
+      </div>
+      <div class="sec-hint" id="scSizeHint" style="margin-top:8px"></div>
+    </section>
+
+    <section class="sec" id="scPowerSec">
+      <div class="sec-t">真机电源与防熄屏<span class="sec-hint">仅作用于真机 · 断开后自动恢复原设置</span></div>
+      <div class="sc-row" id="scStayAwakeRow">
+        <div>
+          <div class="t">投屏时保持常亮</div>
+          <div class="d">阻止真机自动熄屏休眠；若连接时手机已黑屏会自动唤醒，避免断流</div>
+        </div>
+        <div class="sc-sw" id="scStayAwake"></div>
+      </div>
+      <div class="sc-row" id="scTurnOffRow">
+        <div>
+          <div class="t">投屏时熄灭手机屏幕</div>
+          <div class="d" id="scTurnOffDesc">关闭手机物理屏幕省电防烧屏，电脑端投屏与触控不受影响（断开后自动亮屏）</div>
+        </div>
+        <div class="sc-sw" id="scTurnOff"></div>
+      </div>
+      <div class="sc-row" id="scPowerOffCloseRow">
+        <div>
+          <div class="t">断开投屏时自动锁屏</div>
+          <div class="d">关闭投屏或退出 Qgenie 时自动关闭手机屏幕，保护隐私</div>
+        </div>
+        <div class="sc-sw" id="scPowerOffClose"></div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-t">其它<span class="sec-hint">同样要重连才生效</span></div>
+      <div class="sc-row">
+        <div>
+          <div class="t">只读模式</div>
+        </div>
+        <div class="sc-sw" id="scRo"></div>
+      </div>
+      <div class="sc-row">
+        <div>
+          <div class="t">显示触摸点</div>
+          <div class="d">在画面上标出点击位置（本地叠加，不改设备设置）</div>
+        </div>
+        <div class="sc-sw" id="scTouch"></div>
+      </div>
+      <div class="sc-row">
+        <div>
+          <div class="t">关闭系统动画</div>
+          <div class="d">窗口/过渡/Animator 三个动画归零</div>
+        </div>
+        <div class="sc-sw" id="scNoAnim"></div>
+      </div>
+      <div class="sc-row">
+        <div class="field" style="width:100%">
+          <label for="scInputMode">舞台输入模式</label>
+          <select id="scInputMode" aria-describedby="scInputHint scInputStatus">
+            <option value="host">电脑输入法（默认）</option>
+            <option value="uhid">设备键盘（UHID）</option>
+          </select>
+          <div class="d" id="scInputHint" hidden>只读时暂停输入，保留已选模式。</div>
+          <div class="d" id="scInputStatus" role="status"></div>
+        </div>
+      </div>
+      <div class="sc-row">
+        <div>
+          <div class="t">低延迟</div>
+          <div class="d">关键帧每秒一个：首帧更快、断流后恢复更快，但码率略升</div>
+        </div>
+        <div class="sc-sw" id="scLowLat"></div>
+      </div>
+      <div class="sc-row">
+        <div>
+          <div class="t">推送音频</div>
+          <div class="d">用 opus 把设备声音送到电脑</div>
+        </div>
+        <div class="sc-sw" id="scAudio"></div>
+      </div>
+    </section>
+  </div>
+  <footer class="mw-foot">
+    <div class="cost" id="scCost">改完点右边应用</div>
+    <button class="btn-ghost" id="scReset">恢复默认</button>
+    <button class="btn-ghost" id="scCancel">取消</button>
+    <button class="btn-create" id="scApply">应用并重连</button>
+  </footer>
+</div>
+
+<!-- 画面区域右键菜单（用自建的，替代 WebView2 默认的「刷新/检查」） -->
+<div class="ctx-menu" id="pluginCtx" role="menu"></div>
+<div class="ctx-menu" id="screenCtx">
+  <button data-act="screen-power" hidden>熄灭手机屏幕</button>
+  <button data-act="settings">画面设置…</button>
+  <button data-act="detach">关闭投屏</button>
+</div>
+
+<!-- 关窗口时如果还有实例在跑，先问一句（由 Rust 的 close-requested 触发） -->
+<div class="quit-mask hide" id="quitMask">
+  <div class="quit-box" role="dialog" aria-modal="true" aria-labelledby="quitTitle" aria-describedby="quitBody">
+    <div class="quit-title" id="quitTitle">退出 Qgenie
+      <button type="button" id="quitCancel" aria-label="关闭弹窗" title="关闭弹窗">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="quit-body" id="quitBody"></div>
+    <div class="quit-actions">
+      <button type="button" class="btn-quit ghost" id="quitKeep" title="退出并保留实例运行">否</button>
+      <button type="button" class="btn-quit danger" id="quitAll" title="停止实例并退出">是</button>
+    </div>
+  </div>
+</div>
+
+<!-- WebUI 浏览器访问登录门禁（仅网页模式且未鉴权时显示） -->
+<div class="web-auth-mask" id="webAuthMask" hidden>
+  <form class="web-auth-card" id="webAuthForm" autocomplete="off">
+    <img class="web-auth-icon" src="logo.png" width="52" height="52" alt="Qgenie" draggable="false">
+    <div class="web-auth-title">Qgenie WebUI</div>
+    <div class="web-auth-sub">请输入宿主机设置页中配置的访问密码 / 令牌</div>
+    <input class="web-auth-inp" id="inpWebAuthToken" type="password" placeholder="访问密码 / 令牌" spellcheck="false" autocomplete="current-password" required>
+    <div class="web-auth-err" id="webAuthErr" hidden></div>
+    <button class="web-auth-btn" id="btnWebAuthLogin" type="submit">登录进入工作台</button>
+  </form>
+</div>
+
+<!-- WebUI 浏览器附件上传用的隐藏文件选择器 -->
+<input type="file" id="inpWebAttach" multiple hidden>
+
+<!-- 首次进入偏好引导弹窗（未选择日常/开发者模式时展示） -->
+<div class="role-mask" id="roleMask" hidden>
+  <div class="role-win" id="roleWin" role="dialog" aria-modal="true" aria-labelledby="roleTitle">
+    <div class="role-brand">
+      <img class="role-logo" src="logo.png" width="44" height="44" alt="Qgenie" draggable="false">
+      <div>
+        <div class="role-title" id="roleTitle">欢迎使用 Qgenie</div>
+        <div class="role-sub">选择更适合你的界面风格，之后随时可在「设置 → 通用」或按 <kbd>Ctrl+Shift+D</kbd> 切换</div>
+      </div>
+    </div>
+
+    <div class="role-grid">
+      <button class="role-opt" type="button" data-role="user" id="btnRoleUser">
+        <div class="role-opt-head">
+          <div class="role-ic user">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="7" y="2.5" width="10" height="19" rx="2.4"/>
+              <path d="M10.5 18.5h3"/>
+            </svg>
+          </div>
+          <span class="role-badge">简洁默认</span>
+        </div>
+        <div class="role-opt-t">日常与娱乐</div>
+        <div class="role-opt-d">清爽专注的主工作台（隐藏调试抽屉与排障模式按钮），Agent 以通俗日常语言回复；全部设置项仍完整保留在「设置」中。</div>
+        <div class="role-tags">
+          <span>清爽主界面</span><span>日常通俗回复</span><span>设置不精简</span>
+        </div>
+      </button>
+
+      <button class="role-opt" type="button" data-role="dev" id="btnRoleDev">
+        <div class="role-opt-head">
+          <div class="role-ic dev">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="8 9 11 12 8 15"/>
+              <line x1="13" y1="15" x2="16" y2="15"/>
+              <rect x="3" y="4" width="18" height="16" rx="2.5"/>
+            </svg>
+          </div>
+          <span class="role-badge dev">专业工具</span>
+        </div>
+        <div class="role-opt-t">Android 开发与调试</div>
+        <div class="role-opt-d">主界面常驻 Logcat / 崩溃调试抽屉与 Agent「调试排障」快捷切换，Agent 可直接输出技术日志、包名与结构化诊断依据。</div>
+        <div class="role-tags">
+          <span>Logcat / 崩溃</span><span>调试排障模式</span><span>技术细节输出</span>
+        </div>
+      </button>
+    </div>
+
+    <div class="role-foot">
+      <span class="role-note">两种模式下插入 USB / 无线真机均可自动发现并支持防熄屏与熄屏投屏</span>
+      <button class="role-skip" id="btnRoleSkip" type="button">暂不选择，先用简洁模式</button>
+    </div>
+  </div>
+</div>
+
+<!-- 隐形输入焦点：canvas 收不到 keydown/paste，键盘事件先落到它身上再转发给设备 -->
+<textarea id="kbdSink" class="kbd-sink" autocomplete="off" autocapitalize="off" spellcheck="false" tabindex="-1"></textarea>
+
+<dialog id="avdShots" aria-labelledby="avdShotsTitle">
+  <header><h3 id="avdShotsTitle">快照管理</h3><span id="avdShotsDevice"></span>
+    <button type="button" class="s-btn" id="avdShotsClose" aria-label="关闭快照管理">关闭</button>
+  </header>
+  <form id="avdShotsCreate">
+    <input id="avdShotsName" class="s-input" aria-label="快照名称" placeholder="快照名称" maxlength="64" required>
+    <button class="s-btn primary" id="avdShotsSave">创建快照</button>
+  </form>
+  <div class="shots-bar"><span id="avdShotsCount">手动快照</span><button class="s-btn" id="avdShotsRefresh">刷新</button></div>
+  <div id="avdShotsList"></div>
+  <div id="avdShotsConfirm" hidden>
+    <p id="avdShotsWarning"></p>
+    <div><button class="s-btn" id="avdShotsCancel">取消</button><button class="s-btn" id="avdShotsApply"></button></div>
+  </div>
+  <p id="avdShotsStatus" role="status" aria-live="polite"></p>
+  <small>仅管理本地模拟器的手动快照。快速启动快照由模拟器维护。</small>
+</dialog>
+
+<dialog id="externalAsk" aria-labelledby="externalTitle">
+  <h3 id="externalTitle">外部操作请求</h3>
+  <p id="externalDevice"></p>
+  <pre id="externalDetail"></pre>
+  <footer>
+    <button type="button" class="s-btn" id="externalDeny" autofocus>拒绝</button>
+    <button type="button" class="s-btn primary" id="externalAllow">允许</button>
+  </footer>
+</dialog>
+
+<dialog id="sensePanel" aria-labelledby="senseHeading">
+  <h3 id="senseHeading">设备感知</h3>
+  <p id="senseDevice"></p>
+  <dl id="senseCaps"></dl>
+  <p id="senseExplain"></p>
+  <p id="senseResult" role="status"></p>
+  <footer>
+    <button type="button" class="s-btn" id="senseCancel" autofocus>关闭</button>
+    <button type="button" class="s-btn primary" id="senseApply" disabled>安装并启用</button>
+  </footer>
+</dialog>
+
+<div id="workCapture" hidden><span></span><button class="s-btn" id="workStop">完成</button><button class="s-btn" id="workCancel">取消</button></div>
+<dialog id="androidRepo" aria-labelledby="repoTitle">
+  <header class="repo-line"><h3 id="repoTitle">模拟器与系统镜像</h3><button type="button" class="s-btn" id="repoClose">关闭</button></header>
+  <div id="repoBody">
+    <div class="repo-line"><span class="s-t">本机组件</span><span id="repoEngine" class="s-sub"></span></div>
+    <div id="repoInstalled"></div>
+    <div class="repo-line"><span class="s-t">Google 官方仓库 · x86_64</span><button class="s-btn" id="repoFetch" type="button">获取列表</button></div>
+    <div id="repoRemote"></div>
+  </div>
+  <div id="repoConfirm" hidden>
+    <div id="repoDescription"></div>
+    <div id="repoTerms"></div>
+    <label id="repoAcceptRow"><input type="checkbox" id="repoAccept"> 我已阅读并同意上述许可条款</label>
+    <footer class="repo-line"><button type="button" class="s-btn" id="repoBack">返回</button><button type="button" class="s-btn" id="repoApply">下载并安装</button></footer>
+  </div>
+  <div id="repoInfo" role="status" class="s-sub"></div>
+  <div id="repoTask" hidden>
+    <div id="repoStep" class="s-sub"></div>
+    <progress id="repoProgress"></progress>
+    <div class="s-ctl"><button class="s-btn" type="button" id="repoPause">暂停</button><button class="s-btn" type="button" id="repoCancel">取消下载</button></div>
+  </div>
+</dialog>
+<dialog id="plugBudget" aria-labelledby="plugBudgetTitle">
+  <form id="plugBudgetForm">
+    <h3 id="plugBudgetTitle">插件预算</h3>
+    <div id="plugBudgetUsed"></div>
+    <div class="budget-fields">
+    <div class="field">
+      <label for="plugBudgetTokens">每日 Token 上限<span>1,000 – 5,000,000</span></label>
+      <input type="number" id="plugBudgetTokens" min="1000" max="5000000" required>
+    </div>
+    <div class="field">
+      <label for="plugBudgetRuns">每日运行次数<span>0 – 200</span></label>
+      <input type="number" id="plugBudgetRuns" min="0" max="200" required>
+    </div>
+    <div class="field">
+      <label for="plugBudgetSteps">单次最多步数<span id="plugBudgetStepRange"></span></label>
+      <input type="number" id="plugBudgetSteps" min="1" required>
+    </div>
+    <div class="field">
+      <label for="plugBudgetTime">单次最长时间（秒）<span id="plugBudgetTimeRange"></span></label>
+      <input type="number" id="plugBudgetTime" min="2" required>
+    </div>
+    </div>
+    <fieldset class="browse-access">
+      <legend>公开浏览</legend>
+      <label><input type="checkbox" id="plugBrowseWeb">联网搜索并阅读结果</label>
+      <label><input type="checkbox" id="plugBrowseInput">在应用搜索框填写关键词</label>
+      <p>搜索服务或应用可能记录关键词。更改权限会停止当前插件任务。</p>
+    </fieldset>
+    <p id="plugBudgetHint"></p>
+    <p>每日用量在 0 点重置。提高上限可能增加模型费用。</p>
+    <div id="plugBudgetError" class="field-err" role="alert"></div>
+    <footer>
+      <button type="button" class="s-btn" id="plugBudgetCancel">取消</button>
+      <button type="submit" class="s-btn primary" id="plugBudgetSave">保存</button>
+    </footer>
+  </form>
+</dialog>
+
+<script src="main.js"></script>
+</body>
+</html>

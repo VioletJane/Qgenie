@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>APK 热装监听</title>
+<style>
+*{box-sizing:border-box}
+body{color-scheme:dark;--fg:#e9eff8;--muted:#9caabf;--bg:#191e28;--line:#343c4b;--accent:#61d8c5;--error:#ff9488;color:var(--fg);font:13px/1.6 "Microsoft YaHei UI",sans-serif;margin:12px auto;max-width:680px;padding:0 12px}
+body.light{color-scheme:light;--fg:#192435;--muted:#58667c;--bg:#f8fafc;--line:#d9e0ea;--accent:#00786b;--error:#b52d28}
+header,.row,article{display:flex;align-items:center;gap:12px}
+h2{font-size:16px;margin:0 auto 0 0}h3{font-size:13px;margin:18px 0 6px}
+section{border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:12px;background:var(--bg)}
+label{display:block;margin-bottom:12px}
+input:not([type=checkbox]),select{display:block;width:100%;font:inherit;padding:6px 9px;border-radius:7px;background:transparent;color:inherit;border:1px solid var(--line);margin-top:5px}
+option{background:var(--bg)}input{accent-color:var(--accent)}button{font:inherit;color:var(--bg);background:var(--accent);border:0;padding:6px 16px;border-radius:7px;cursor:pointer;flex:none}
+:disabled{opacity:.65;cursor:default}small,#status,time{font-size:12px;color:var(--muted)}
+#status.on{color:var(--accent)}#target{flex:1;overflow-wrap:anywhere}
+#error,.warn{color:var(--error)}article{align-items:flex-start;font-size:12px;overflow-wrap:anywhere;padding:6px 0;border-bottom:1px solid var(--line)}
+time{font-variant-numeric:tabular-nums;flex:none}
+</style>
+<header><h2>APK 热装监听</h2><span id="status">正在读取…</span></header>
+<section>
+<label>构建输出目录<select id="dir"></select></label>
+<label>指定文件名 <small>可选</small><input id="file" placeholder="例如 app-debug.apk，留空匹配目录内的 APK" maxlength="220"></label>
+<label><input id="launch" type="checkbox"> 安装成功后启动应用</label>
+<div class="row"><div id="target"></div><button id="toggle" disabled>开始监听</button></div>
+<div id="error" role="alert"></div>
+</section>
+<small>请在插件授权中选择可信的专用目录。仅监听第一层新增或更新的 APK，自动覆盖安装到启动时选定的设备。切换舞台不改变目标，退出插件后需重新开始。</small>
+<h3>最近活动</h3><div id="events"></div>
+<script>
+const $=id=>document.getElementById(id), pending=new Map();
+let seq=0,stage={},data,changing=false,ready=false;
+function call(method,args={},stageBound=false){
+  const id=++seq;
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('请求超时，请刷新状态'));},20000);
+    pending.set(id,d=>{clearTimeout(timer);d.ok?resolve(d.data):reject(Error(d.error));});
+    parent.postMessage({__qgenie:1,type:'call',method,args,id,stageBound},'*');
+  });
+}
+window.addEventListener('message',e=>{
+  const d=e.data;
+  if(e.source!==parent || d?.__qgenie!==1)return;
+  if(d.type==='reply'){pending.get(d.id)?.(d);pending.delete(d.id);}
+  if(d.type==='stage'){
+    stage=d.data;
+    document.body.classList.toggle('light',stage.theme==='light');
+    controls();
+  }
+});
+function controls(){
+  if(!data)return;
+  const active=data.active, target=active || data.installing ? data.prefs : stage;
+  $('target').textContent=target.serial?'目标 · '+target.avd+' ('+target.serial+')':'请先连接目标设备';
+  $('status').textContent=data.installing?'安装中':active?'● 监听中':'未监听';
+  $('status').classList.toggle('on',active);
+  $('toggle').textContent=active?'停止监听':'开始监听';
+  $('toggle').disabled=changing || !ready || (!active && (!stage.serial || !$('dir').value || data.installing));
+  for(const key of ['dir','file','launch'])$(key).disabled=active || changing || data.installing;
+}
+function paint(s){
+  data=s;
+  controls();
+  $('events').replaceChildren(...s.events.map(item=>{
+    const row=document.createElement('article'), time=document.createElement('time');
+    time.textContent=new Date(item.at).toLocaleTimeString('zh-CN',{hour12:false});
+    if(item.badge==='!')row.className='warn';
+    row.append(time,document.createTextNode(item.text));return row;
+  }));
+  if(!s.events.length)$('events').textContent='开始后只处理本次构建的新变化，目录中已有的文件不会安装。';
+}
+$('toggle').onclick=async()=>{
+  changing=true;controls();$('error').textContent='';
+  try{
+    const args={avd:stage.avd,serial:stage.serial,dir:$('dir').value,file:$('file').value,launch:$('launch').checked};
+    paint(data.active?await call('watch.stop'):await call('watch.start',args,true));
+  }catch(e){$('error').textContent=e.message;}
+  finally{changing=false;controls();}
+};
+async function init(){
+  const [roots,s]=await Promise.all([call('fs.roots'),call('watch.state')]);
+  for(const dir of roots)$('dir').add(new Option(dir,dir));
+  if(!roots.length)$('error').textContent='请在「扩展 → 插件 → APK 热装监听 → … → 授权」添加构建目录。';
+  if(roots.includes(s.prefs.dir))$('dir').value=s.prefs.dir;
+  $('file').value=s.prefs.file||'';
+  $('launch').checked=!!s.prefs.launch;
+  ready=true;paint(s);
+  async function poll(){
+    if(!changing && !document.hidden && (data.active || data.installing)){
+      const prev=data;
+      try{const s=await call('watch.state');if(!changing && prev===data)paint(s);}
+      catch(e){$('error').textContent=e.message;}
+    }
+    setTimeout(poll,1800);
+  }
+  setTimeout(poll,1800);
+}
+init().catch(e=>{$('error').textContent=e.message;});
+</script></html>

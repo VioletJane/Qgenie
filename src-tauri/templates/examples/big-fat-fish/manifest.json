@@ -1,0 +1,110 @@
+{
+  "manifest_version": 2,
+  "id": "__ID__",
+  "name": "__NAME__",
+  "version": "1.1.0",
+  "author": "Qgenie",
+  "description": "养在手机画面上的赛博旅鱼少女：三视图高清立绘轻柔伴游，拥有三层记忆与自主心智判断，闲置时安全探索手机并为你写下带拍立得截图的每日手账",
+  "runtime": { "entry": "index.mjs" },
+  "surfaces": {
+    "overlay": { "entry": "overlay.html", "auto_mount": true, "scope": "stage", "interactive": true },
+    "settings": { "entry": "ui.html", "title": "大肥鱼" },
+    "panel": { "entry": "ui.html" }
+  },
+  "contributes": {
+    "buttons": [
+      {
+        "id": "fish-diary",
+        "slot": "stage.head",
+        "label": "大肥鱼",
+        "icon": "fish",
+        "title": "打开大肥鱼手账本（喂食 / 放风探险 / 查看日记与记忆）",
+        "action": "open:panel"
+      },
+      {
+        "id": "fish-toggle",
+        "slot": "stage.bar",
+        "label": "大肥鱼",
+        "icon": "sparkles",
+        "title": "一键显隐舞台上的大肥鱼立绘",
+        "action": "toggle:overlay"
+      }
+    ],
+    "context_menu": [
+      { "label": "摸摸头", "action": "rpc:fish.pet" },
+      { "label": "喂小鱼干", "action": "rpc:fish.feed" },
+      { "label": "出门放风", "action": "rpc:fish.explore_now" },
+      { "label": "打开手账", "action": "open:panel" },
+      { "label": "设置", "action": "open:settings" },
+      { "label": "隐藏", "action": "toggle:overlay" }
+    ]
+  },
+  "capabilities": [
+    { "id": "device.read", "why": "感知前台应用、新装软件、手机温度帧率以及你是否正在操作手机" },
+    { "id": "agent.invoke", "why": "复用你已配置的模型进行自主判断、记忆反思、写日记，以及在你离开手机时安全出门探索" }
+  ],
+  "tools": [
+    {
+      "name": "big_fat_fish_interact",
+      "description": "查询大肥鱼当前状态与最新日记，或者帮主人给大肥鱼喂食、摸头、安排一次自主探险。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["status", "feed", "pet", "diary"],
+            "description": "status 查看状态与心愿；feed 投喂零食；pet 摸头互动；diary 读最近几篇日记"
+          },
+          "snack": {
+            "type": "string",
+            "description": "当 action=feed 时的零食名，例如 小鱼干 / 蓝莓布丁"
+          }
+        },
+        "required": ["action"]
+      }
+    }
+  ],
+  "config": {
+    "persona": {
+      "type": "enum",
+      "values": ["curious", "tsundere", "philosopher", "shy"],
+      "default": "curious",
+      "label": "性格设定（curious 好奇吃货 / tsundere 傲娇吐槽 / philosopher 赛博哲学 / shy 社恐宅鱼）"
+    },
+    "auto_think": {
+      "type": "boolean",
+      "default": true,
+      "label": "开启事件驱动心智唤醒（感知变化时自主判断动或不动）"
+    },
+    "auto_explore": {
+      "type": "boolean",
+      "default": true,
+      "label": "允许在手机闲置时主动出门探险"
+    },
+    "idle_trigger_sec": {
+      "type": "number",
+      "min": 30,
+      "max": 1800,
+      "default": 180,
+      "label": "人类离开手机多少秒后才允许自主放风"
+    },
+    "allowed_apps": {
+      "type": "string",
+      "default": "",
+      "label": "探险白名单包名（逗号分隔；留空时在已安装的第三方应用中选择，排除私密应用）"
+    },
+    "sprite_scale": {
+      "type": "number",
+      "min": 60,
+      "max": 150,
+      "default": 100,
+      "label": "舞台立绘大小（%）"
+    },
+    "motion_mode": {
+      "type": "enum",
+      "values": ["gentle", "calm", "still"],
+      "default": "gentle",
+      "label": "动效档位（gentle 全舞台漫游 / calm 轻柔呼吸 / still 静态立绘）"
+    }
+  }
+}
