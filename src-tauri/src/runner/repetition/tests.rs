@@ -137,6 +137,46 @@ fn simulate_device(
     max_steps:usize,replies:Vec<Value>,approve:Option<bool>,goal:&'static str,dev_mode:bool,
     link:Option<crate::runner::extensions::Workspace>,prior:&[crate::runner::Turn],dev:&FakeScreenDev,auto:&str,debug_mode:bool,
 ) -> (Runtime,Vec<Value>){
+    let settings = RunOpts {
+        max_steps,
+        debug_mode,
+        providers:crate::providers::fixtures(),
+        context_note: "UNTRUSTED_PLUGIN_TEST_NOTE".into(),
+        dev_mode,
+        step_timeout_secs: 5,
+        auto_approve_below: auto.into(),
+        ..Default::default()
+    };
+    simulate_opts(settings, replies, approve, goal, link, prior, dev)
+}
+fn simulate_service(
+    max_steps: usize,
+    replies: Vec<Value>,
+    approve: Option<bool>,
+    goal: &'static str,
+    providers: Vec<&'static crate::providers::Definition>,
+    dev_mode: bool,
+) -> (Runtime, Vec<Value>) {
+    let settings = RunOpts {
+        desktop: false,
+        max_steps,
+        providers,
+        dev_mode,
+        step_timeout_secs: 5,
+        auto_approve_below: "read".into(),
+        ..Default::default()
+    };
+    simulate_opts(settings, replies, approve, goal, None, &[], &FakeScreenDev::default())
+}
+fn simulate_opts(
+    settings: RunOpts,
+    replies: Vec<Value>,
+    approve: Option<bool>,
+    goal: &'static str,
+    link: Option<crate::runner::extensions::Workspace>,
+    prior: &[crate::runner::Turn],
+    dev: &FakeScreenDev,
+) -> (Runtime, Vec<Value>) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let opts = ModelOpts {
         base_url: format!("http://{}", server.local_addr().unwrap()),
@@ -205,16 +245,6 @@ fn simulate_device(
     let rt = Runtime::new();
     rt.bind_workspace(link).unwrap();
     *rt.approval_result.lock().unwrap() = approve;
-    let settings = RunOpts {
-        max_steps,
-        debug_mode,
-        providers:crate::providers::fixtures(),
-        context_note: "UNTRUSTED_PLUGIN_TEST_NOTE".into(),
-        dev_mode,
-        step_timeout_secs: 5,
-        auto_approve_below: auto.into(),
-        ..Default::default()
-    };
     run(
         &rt,
         dev,
@@ -823,6 +853,67 @@ fn apk_真实编译修复与两种模式交付() {
         "function":{"name":"project_build","arguments":json!({"label":"小测试","icon":"timer","color":"#B9EAC2","summary":"测试界面","code":code}).to_string()}}]})
     };
     let op = |name: &str, args: serde_json::Value| json!({"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":name,"arguments":args.to_string()}}]});
+    #[cfg_attr(not(all(target_os = "linux", target_arch = "x86_64")), allow(dead_code))]
+    let check_linux_compose = |code: &str| {
+        let (rt, reqs) = simulate_service(
+            5,
+            vec![
+                op("write_file", json!({"path":"@android/app.json","content":r#"{"version":"1.2.3"}"#})),
+                reply(code),
+                json!({"content":"已完成"}),
+            ],
+            Some(true),
+            "/apk --compose 小测试 仅生成",
+            crate::providers::fixtures(),
+            true,
+        );
+        let s = rt.snapshot();
+        assert_eq!(s.finished.as_deref(), Some("done"), "{:?}", s.steps);
+        assert_eq!(s.final_result.as_deref(), Some("已完成"));
+        assert!(
+            reqs[2]["messages"].to_string().contains("app-debug.apk"),
+            "{:?}",
+            reqs[2]["messages"].as_array().unwrap().last()
+        );
+        let file = s
+            .attachments
+            .split("workspace://")
+            .nth(1)
+            .unwrap()
+            .split(')')
+            .next()
+            .unwrap();
+        let apk = crate::host::path_in_work(file).unwrap();
+        assert!(apk.is_file());
+        let id = file.strip_prefix("apk-").unwrap().split('/').next().unwrap();
+        let base = crate::workshop::base(id).unwrap();
+        assert!(base.compose);
+        let dev_kit = root.join("developer");
+        let sig = crate::host::background(dev_kit.join("jdk/bin").join(crate::platform::executable("java")))
+            .env("JAVA_HOME", dev_kit.join("jdk"))
+            .env("HOME", &dev_kit)
+            .args(["-Xmx384m", "-jar"])
+            .arg(dev_kit.join(format!(
+                "sdk/build-tools/{}/lib/apksigner.jar",
+                crate::downloads::android::developer::catalog::KIT.tools
+            )))
+            .args(["verify", "--print-certs"])
+            .arg(&apk)
+            .output()
+            .unwrap();
+        assert!(sig.status.success(), "{}", String::from_utf8_lossy(&sig.stderr));
+        assert!(String::from_utf8_lossy(&sig.stdout).contains("certificate SHA-256 digest:"));
+        let meta = crate::workshop::memory(id).unwrap();
+        let tag = &meta["version"];
+        assert_eq!(tag["versionName"], "1.2.3");
+        assert!(tag["versionCode"].as_u64().unwrap() >= 1);
+        let digest = crate::workshop::apk_digest(&apk).unwrap();
+        assert_eq!(tag["sha256"].as_str(), Some(digest.as_str()));
+        assert_eq!(
+            crate::workshop::match_apk(&base.package, &digest).unwrap()["build"],
+            id
+        );
+    };
     if std::env::var_os("QG_CHECK_COMPOSE").is_some() {
         let code = r#"import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -833,16 +924,25 @@ class MainActivity : ComponentActivity(){
  setContent { MaterialTheme { Text("Hello") } }
  }
 }"#;
-        let (rt, _) = simulate_goal(
-            3,
-            vec![reply(code), json!({"content":"已完成"})],
-            Some(true),
-            "/apk --compose 小测试 仅生成",
-            true,
-        );
-        let s = rt.snapshot();
-        assert_eq!(s.finished.as_deref(), Some("done"), "{:?}", s.steps);
-        return;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            check_linux_compose(code);
+            return;
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        {
+            let _ = check_linux_compose;
+            let (rt, _) = simulate_goal(
+                3,
+                vec![reply(code), json!({"content":"已完成"})],
+                Some(true),
+                "/apk --compose 小测试 仅生成",
+                true,
+            );
+            let s = rt.snapshot();
+            assert_eq!(s.finished.as_deref(), Some("done"), "{:?}", s.steps);
+            return;
+        }
     }
     for dev in [true, false] {
         let mut replies = if dev {
@@ -1174,4 +1274,101 @@ fn 轮次封顶正常总结且拒绝审批直接结束() {
             .count(),
         1
     );
+}
+
+#[test]
+fn service_provider_whitelist_mounts_workshop_and_hides_host_run() {
+    let op = |i: usize, name: &str, args: Value| {
+        json!({"index":i,"id":format!("t{i}"),"type":"function","function":{"name":name,"arguments":args.to_string()}})
+    };
+    let has_word = |text: &str, target: &str| {
+        text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.')
+            .any(|w| w == target)
+    };
+
+    let (denied_rt, denied_apk) =
+        simulate_service(4, vec![], Some(true), "/apk 小测试 仅生成", Vec::new(), false);
+    assert!(denied_apk.is_empty());
+    assert!(denied_rt.snapshot().final_result.is_none());
+
+    let (_, denied_req) = simulate_service(
+        4,
+        vec![
+            json!({"tool_calls":[
+                op(0, "load_tools", json!({"names":["com.qgenie.workshop"]})),
+                op(1, "load_tools", json!({"names":["run"]})),
+            ]}),
+            json!({"content":"未授权扩展"}),
+        ],
+        Some(true),
+        "查看扩展",
+        Vec::new(),
+        false,
+    );
+    assert!(!denied_req[0]["tools"].to_string().contains("com.qgenie.workshop"));
+    for req in &denied_req {
+        let names = crate::runner::task::names(&req["tools"]);
+        for forbidden in ["project_list", "project_open", "project_build", "copy_file", "remove_file", "run"] {
+            assert!(!names.contains(&forbidden), "{forbidden}");
+        }
+    }
+
+    let (rt, req) = simulate_service(
+        8,
+        vec![
+            json!({"tool_calls":[op(0, "load_tools", json!({"names":["com.qgenie.workshop", "run"]}))]}),
+            json!({"tool_calls":[op(0, "project_open", json!({"id":"new", "template":"compose"}))]}),
+            json!({"tool_calls":[
+                op(0, "write_file", json!({"path":"@android/src/main/java/Item.kt", "content":"val count = 7"})),
+                op(1, "read", json!({"path":"@android/src/main/java/Item.kt"})),
+                op(2, "run", json!({"cmd":"python --version"})),
+            ]}),
+            json!({"content":"服务工程挂载可用"}),
+        ],
+        Some(true),
+        "开发离线词卡",
+        crate::providers::fixtures(),
+        false,
+    );
+    assert_eq!(req.len(), 4);
+    let first_tools = &req[0]["tools"];
+    assert!(first_tools.to_string().contains("com.qgenie.workshop"));
+    assert!(!crate::runner::task::names(first_tools).contains(&"project_build"));
+    assert!(!crate::runner::task::names(first_tools).contains(&"run"));
+    let load_desc = first_tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["function"]["name"] == "load_tools")
+        .unwrap()["function"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(!has_word(load_desc, "run"), "{load_desc}");
+
+    let names1 = crate::runner::task::names(&req[1]["tools"]);
+    for tool in ["project_list", "project_open", "project_build", "list_files", "read", "write_file", "edit_file", "copy_file", "remove_file"] {
+        assert!(names1.contains(&tool), "{tool}");
+    }
+    assert!(!names1.contains(&"run"));
+    assert!(req[1]["messages"].to_string().contains("Extension guide com.qgenie.workshop"));
+
+    let msg3 = req[3]["messages"].as_array().unwrap();
+    let res_for = |id: &str| {
+        msg3.iter()
+            .find(|m| m["tool_call_id"] == id)
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+    };
+    assert!(res_for("t1").contains("val count = 7"), "{}", res_for("t1"));
+    assert!(res_for("t2").contains("工具不可用"), "{}", res_for("t2"));
+    assert!(!crate::runner::task::names(&req[3]["tools"]).contains(&"run"));
+    assert_eq!(rt.snapshot().finished.as_deref(), Some("done"));
+    assert_eq!(rt.snapshot().final_result.as_deref(), Some("服务工程挂载可用"));
+
+    let w = rt.workspace.lock().unwrap().clone().unwrap();
+    let base = crate::workshop::base(&w.id).unwrap();
+    assert!(base.compose);
+    assert_eq!(base.files["Item.kt"], "val count = 7");
+    std::fs::remove_file(crate::host::path_in_work(&base.resume.unwrap().name).unwrap()).unwrap();
 }
