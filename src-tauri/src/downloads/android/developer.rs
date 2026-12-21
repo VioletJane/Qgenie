@@ -107,7 +107,12 @@ fn resolve_jdk_home(managed: &Path, system: Option<&str>) -> Option<PathBuf> {
     let sys = Path::new(system?);
     (sys.is_absolute() && valid(sys, "jdk")).then(|| sys.to_path_buf())
 }
-fn active_jdk() -> Option<PathBuf> {
+pub(crate) fn active_aapt() -> Option<PathBuf> {
+    let dir = destination("build-tools");
+    valid(&dir, "build-tools").then(|| dir.join(crate::platform::executable("aapt2")))
+}
+
+pub(crate) fn active_jdk() -> Option<PathBuf> {
     resolve_jdk_home(&destination("jdk"), KIT.system_jdk_for(crate::platform::OS))
 }
 fn selected_jdk() -> PathBuf {

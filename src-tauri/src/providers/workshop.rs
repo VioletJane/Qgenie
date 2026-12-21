@@ -138,8 +138,8 @@ pub(super) fn tool() -> serde_json::Value {
                   required: &[&str]| json!({"type":"function","function":{"name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}});
     json!([
         action("project_list","按名称、包名、ID 或草稿需求查找本机作品，每页 30 项",json!({"query":string,"offset":{"type":"integer","minimum":0}}),&[]),
-        action("project_open","打开指定 ID 或用 new 创建空工程。仅本次任务有效。",json!({"id":string,"template":{"type":"string","enum":["compose","view"]}}),&["id"]),
-        {"type":"function","function":{"name":"project_build","description":"只编译和验签。返回工作区 APK 路径、包名或编译诊断。",
+        action("project_open","按 ID 打开，new 创建空工程。已返回文件索引，无需再列目录。仅本次任务有效。",json!({"id":string,"template":{"type":"string","enum":["compose","view"]}}),&["id"]),
+        {"type":"function","function":{"name":"project_build","description":"只编译和验签。成功返回已验签的 APK 引用、版本和权限，可直接交付。失败返回编译诊断。",
         "parameters":{"type":"object","properties":{
           "label":{"type":"string","description":"应用名，最多32字，已有工程可省略"},
           "summary":{"type":"string","description":"版本简述"},
@@ -311,14 +311,14 @@ impl Workshop {
         self.installed = false;
         Ok(self.context())
     }
-    fn overview(&self, ctx: String, filter: Option<&str>) -> Result<String, String> {
+    fn overview(&self, ctx: &str, filter: Option<&str>) -> Result<String, String> {
         let Some(p) = &self.project else {
-            return Ok(ctx);
+            return Ok(ctx.to_owned());
         };
         if filter.is_some_and(|f| !p.files.contains_key(f)) {
             return Err("文件不存在，请用 list_files 查看全部文件".into());
         }
-        let mut data: serde_json::Value = serde_json::from_str(&ctx).map_err(|e| e.to_string())?;
+        let mut data: serde_json::Value = serde_json::from_str(ctx).map_err(|e| e.to_string())?;
         if filter.is_none(){
             data["available_dependencies"]=serde_json::json!(crate::downloads::android::developer::catalog::aliases()?);
             if let Some(note)=p.files.get("PROJECT.md"){
@@ -343,7 +343,7 @@ impl Workshop {
         self.installed |= self
             .version
             .as_ref()
-            .is_some_and(|id| file == format!("apk-{id}/app-debug.apk"));
+            .is_some_and(|id| crate::host::workspace_relative(file) == format!("apk-{id}/app-debug.apk"));
     }
     pub fn save_only(&self) -> bool {
         self.only || self.project.as_ref().is_some_and(|p| p.only)
@@ -415,7 +415,7 @@ impl Workshop {
         if name == "project_open" {
             let id = args["id"].as_str().ok_or("请提供 ID 或 new")?;
             let ctx = self.open(id, args["template"] == "compose")?;
-            return Ok(("打开工程".into(), self.overview(ctx, None)?));
+            return Ok(("打开工程".into(), self.overview(&ctx, None)?));
         }
         let translated;
         let args = if name == "project_build" { args } else {
@@ -434,7 +434,7 @@ impl Workshop {
             }
             return Ok((
                 "查看工程文件".into(),
-                self.overview(self.context(), args["file"].as_str())?,
+                self.overview("{}", args["file"].as_str())?,
             ));
         }
         let p = self
@@ -557,7 +557,14 @@ impl Workshop {
                 self.version = Some(id.clone());
                 self.base = Some(id.clone());
                 p.parent=Some(id.clone());
-                Ok(("编译与验签通过".into(),json!({"built":true,"version":crate::workshop::memory(&id).ok().map(|m|{let mut v=m["version"].clone();v.as_object_mut().map(|o|o.remove("request"));v}),"verified_assets":p.assets.len(),"signed":true,"installed":false,"file":format!("{dir}/app-debug.apk"),"package":p.package,"id":id,"save_only":p.only}).to_string()))
+                Ok(("编译与验签通过".into(), json!({
+                    "built":true, "signed":true, "installed":false, "save_only":p.only,
+                    "file":format!("workspace://{dir}/app-debug.apk"),
+                    "source":format!("workspace://{dir}"),
+                    "package":p.package, "id":id, "version":crate::workshop::build_version(&id),
+                    "verified_assets":p.assets.len(),
+                    "actions":if p.only { &["inspect_apk"][..] } else { &["inspect_apk","install_apk"][..] }
+                }).to_string()))
             }
         }
     }

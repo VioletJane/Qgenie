@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 pub(super) fn plan_spec() -> Value {
     json!({"type":"function","function":{
         "name":"update_plan",
-        "description":"Provide steps to replace the full plan, or inherit:true alone to resume the previous incomplete plan only if relevant to this request. Add, remove, rename, reorder or reopen steps. At most one in_progress. Use the user's language. May accompany independent calls.",
+        "description":"Provide steps to replace the full plan, or inherit:true alone to resume the previous incomplete plan only if relevant to this request. Add, remove, rename, reorder or reopen steps. At most one in_progress. Use the user's language. Update only on meaningful changes. Combine with independent calls when possible.",
         "parameters":{"type":"object","properties":{
             "inherit":{"type":"boolean"},
             "steps":{"type":"array","minItems":1,"maxItems":12,"items":{

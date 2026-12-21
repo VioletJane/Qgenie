@@ -38,6 +38,11 @@ pub fn work_dir() -> Result<PathBuf, String> {
 }
 
 /// 供其他模块（比如"把 apk 装进设备"）取工作区里的真实路径。
+pub(crate) fn workspace_relative(input: &str) -> &str {
+    let path = input.trim();
+    path.strip_prefix("workspace://").unwrap_or(path)
+}
+
 pub fn path_in_work(rel: &str) -> Result<PathBuf, String> {
     resolve_in_work(rel)
 }

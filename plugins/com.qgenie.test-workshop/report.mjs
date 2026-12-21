@@ -28,7 +28,7 @@ export function compare(r,base){
 }
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const md=s=>esc(s).replace(/([\\[\]*_#|~!()+>\x60.-])/g,'\\$1').replace(/\r?\n/g,'  \n    ');
-export async function publish(ctx,r,diff,format){
+export function renderReport(r,diff,format){
   if(!['html','md'].includes(format)||!r.cases.length)throw Error('需要有效格式和测试用例');
   const html=format==='html',lines=[];
   function line(s,level=0){
@@ -74,5 +74,9 @@ export async function publish(ctx,r,diff,format){
   if(html)lines.push('</body></html>');
   const body=lines.join('\n\n');
   if(Buffer.byteLength(body)>512*1024)throw Error('报告超过 512 KiB，请缩短记录后再导出');
+  return body;
+}
+export async function publish(ctx,r,diff,format){
+  const body=renderReport(r,diff,format);
   return ctx.fs.write('QA-'+r.id+'-'+randomUUID().slice(0,8)+'.'+format,body);
 }

@@ -21,13 +21,21 @@ const path = require('node:path');
 
     const addr = '127.0.0.1:15555';
     let apkBuild = true, testWorkshop = false, listCalls = 0, devStatusCalls = 0;
-    const invoked = [];
+    const invoked = [], prepared = [];
     await page.route('**/*', route => {
       const file = new URL(route.request().url()).pathname;
       if (file === '/api/auth/status') return route.fulfill({ json: { needAuth: true, authenticated: true } });
       if (file.startsWith('/api/invoke/')) {
         const cmd = file.split('/').pop();
         invoked.push(cmd);
+        if(cmd==='workshop_prepare'){
+          const {id,mode}=route.request().postDataJSON();
+          prepared.push([id,mode]);
+          return route.fulfill({json:{ok:true,data:{ticket:'mock'}}});
+        }
+        if(cmd==='workshop_file')return route.fulfill({body:'test',headers:{'Content-Disposition':'attachment; filename="test.apk"'}});
+        if(cmd==='plugin_rt_call'&&route.request().postDataJSON().method==='qa.markdown')
+          return route.fulfill({json:{ok:true,data:'# QA'}});
         if (cmd === 'workshop_list') listCalls++;
         if (cmd === 'developer_status') devStatusCalls++;
         const data = {
@@ -94,6 +102,30 @@ const path = require('node:path');
     );
     assert.deepEqual(sideEffects, []);
 
+    await page.evaluate(()=>{
+      const box=document.createElement('div');
+      box.innerHTML=renderAgentMarkdown('[旧版](file:///srv/data/agent/work/apk-aa11/app-debug.apk) [源码](workspace://apk-aa11) [不可用](file:///etc/passwd)');
+      if(box.querySelectorAll('.md-file').length!==2||box.innerHTML.includes('/srv/')||box.innerHTML.includes('/etc/'))throw Error('unexpected host path');
+      appendArtifacts(box,[{plugin:'com.qgenie.test-workshop',id:'T-123456789abc',label:'报告',kind:'report',action:'settings',status:'ready'}],false);
+      box.id='delivery-test';
+      document.getElementById('agentFlow').append(box);
+    });
+    for(const text of ['下载 APK','下载源码','下载报告']){
+      const pending=page.waitForEvent('download');
+      await page.locator('#delivery-test').getByText(text,{exact:true}).evaluate(el=>el.click());
+      const file=await pending;
+      assert.equal(file.suggestedFilename(),text==='下载报告'?'QA-T-123456789abc.md':'test.apk');
+    }
+    await page.evaluate(()=>{
+      const box=document.getElementById('delivery-test');
+      box.replaceChildren();
+      appendArtifacts(box,[{plugin:'com.qgenie.workshop',id:'aa11',label:'应用',kind:'app',action:'open',status:'ready'}],false);
+    });
+    const apk=page.waitForEvent('download');
+    await page.locator('#delivery-test').getByText('下载 APK',{exact:true}).evaluate(el=>el.click());
+    await apk;
+    assert.deepEqual(prepared,[['aa11','debug'],['aa11','source'],['aa11','debug']]);
+    assert.ok(!invoked.includes('open_path'));
     apkBuild = false;
     await page.reload();
     await page.waitForFunction(() => ENV_INFO?.apkBuild === false && !!PLUG_DATA?.items);

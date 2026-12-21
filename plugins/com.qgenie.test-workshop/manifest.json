@@ -186,7 +186,7 @@
                 },
                 "id": {
                   "type": "string",
-                  "description": "本次测试内稳定编号，如 C01。更新时优先使用"
+                  "description": "仅更新已有用例时传本轮返回的编号。新建必须省略 id，由工坊分配"
                 },
                 "merge_into": {
                   "type": "string",

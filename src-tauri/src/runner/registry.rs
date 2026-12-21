@@ -218,7 +218,8 @@ impl Registry {
             if file_tool(&call.name) {
                 if let Some(owner) = self.route(&call.name,&call.args)? { return Ok(owner); }
                 if self.project_only && call.name != "read" {
-                    return Err("网页工程操作需指定已挂载的工程路径".into());
+                    return Err(format!("请指定工程路径，例如 {}。workspace:// 引用供成果工具直接使用，不是工程目录。",
+                        self.mounts.keys().min().map(String::as_str).unwrap_or("@…")));
                 }
             }
             validate_core(&call.name, &call.args)?;

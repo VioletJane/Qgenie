@@ -1184,6 +1184,9 @@ pub(crate) fn apk_identity(sdk_root:&str,file:&str)->Option<(String,String)> {
 }
 
 fn find_aapt_tool(sdk_root: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = crate::downloads::android::developer::active_aapt() {
+        return Some(path);
+    }
     let mut roots = vec![sdk_root.to_string()];
     for key in ["ANDROID_SDK_ROOT", "ANDROID_HOME"] {
         if let Ok(root) = std::env::var(key) { roots.push(root); }
@@ -1263,8 +1266,8 @@ fn apk_signature(aapt: &std::path::Path, file: &std::path::Path) -> Result<Strin
     if !signer.is_file() {
         return Err("签名未验证：缺少 apksigner".into());
     }
-    let java = std::env::var_os("JAVA_HOME")
-        .map(std::path::PathBuf::from)
+    let java = crate::downloads::android::developer::active_jdk()
+        .or_else(|| std::env::var_os("JAVA_HOME").map(std::path::PathBuf::from))
         .map(|p| {
             p.join("bin")
                 .join(crate::platform::executable("java"))
@@ -2069,11 +2072,15 @@ mod tests {
     #[test]
     #[ignore = "需 Android SDK Build Tools 和 Java，只读检查随包 APK"]
     fn 工作区通用验签实测() {
-        let apk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/helper.apk");
+        let apk = std::env::var_os("QG_INSPECT_APK").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../runtime/helper.apk"));
         let canonical = std::fs::canonicalize(&apk).unwrap();
-        assert_eq!(apk_package("", &canonical.to_string_lossy()).as_deref(), Some("com.qgenie.helper"));
+        let package = apk_package("", &canonical.to_string_lossy()).unwrap();
+        if std::env::var_os("QG_INSPECT_APK").is_none() {
+            assert_eq!(package, "com.qgenie.helper");
+        }
         let text = inspect_apk("unavailable-adb-for-test", "", "", &apk).unwrap();
-        assert!(text.contains("package: name=") && text.contains("签名已验证"), "{text}");
+        assert!(text.contains(&format!("package: name='{package}'")) && text.contains("签名已验证"), "{text}");
         let aapt = find_aapt_tool("").unwrap();
         assert!(apk_signature(&aapt, &apk.with_file_name("missing.apk")).is_err());
     }

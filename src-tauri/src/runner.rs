@@ -2033,14 +2033,14 @@ fn core_specs(debug_mode:bool)->serde_json::Value{
             "name": "install_apk",
             "description": "安装电脑工作区里的 APK，不自动打开。安装前核对来源和包名。",
             "parameters": {"type": "object", "properties": {
-                "file": {"type": "string", "description": "工作区里的 apk 文件名，例如 qq.apk"}
+                "file": {"type": "string", "description": "工作区相对路径或 workspace:// 成果引用"}
             }, "required": ["file"], "additionalProperties": false}
         }},
         {"type": "function", "function": {
             "name": "inspect_apk",
             "description": "检查工作区 APK 的包名、版本、签名、权限与设备兼容性。验签通过不代表来源可信。",
             "parameters": {"type": "object", "properties": {
-                "file": {"type": "string", "description": "工作区里的 .apk 文件相对路径"}
+                "file": {"type": "string", "description": "工作区 APK 相对路径或 workspace:// 成果引用"}
             }, "required": ["file"], "additionalProperties": false}
         }},
         {"type": "function", "function": {
@@ -4076,13 +4076,7 @@ pub fn run(
 
                 /* ---- 工作区与下载 ---- */
                 "install_apk" => {
-                    let file = call
-                        .args
-                        .get("file")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
+                    let file = crate::host::workspace_relative(call.args["file"].as_str().unwrap_or_default()).to_owned();
                     if file.is_empty() {
                         out = "install_apk 需要 file（工作区里的 apk 文件名）。".into();
                     } else {
@@ -4588,13 +4582,7 @@ pub fn run(
 
                 /* ---- 通用设备执行底座与按需技能 ---- */
                 "inspect_apk" => {
-                    let file = call
-                        .args
-                        .get("file")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
+                    let file = crate::host::workspace_relative(call.args["file"].as_str().unwrap_or_default()).to_owned();
                     if file.is_empty() {
                         out = "inspect_apk 需要 file（工作区里的 apk 相对路径）。".into();
                     } else {
@@ -5805,6 +5793,17 @@ mod wait_for_tests {
         assert_eq!(params["properties"]["kind"]["enum"],serde_json::json!(WAIT_KINDS));
         assert_eq!(params["properties"]["condition"]["type"],"string");
         assert!(params.get("required").is_none());
+    }
+
+    #[test]
+    fn workspace_refs_keep_path_guards() {
+        use crate::host::{path_in_work, workspace_relative};
+        for input in ["workspace://a/app.apk", "a/app.apk"] {
+            assert_eq!(workspace_relative(input), "a/app.apk");
+        }
+        for input in ["workspace://../x", "workspace:///tmp/a", "workspace://C:/a", "file:///x"] {
+            assert!(path_in_work(workspace_relative(input)).is_err());
+        }
     }
 
     #[test]

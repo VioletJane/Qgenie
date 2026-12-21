@@ -680,6 +680,10 @@ fn artifact(dir: &str, name: &str, bytes: &[u8]) {
         }
     }
 }
+pub(crate) fn build_version(id: &str) -> Option<serde_json::Value> {
+    entry(&root().ok()?, id)?.0.version
+}
+
 pub(crate) fn memory(id: &str) -> Result<serde_json::Value, String> {
     let (_, dir) = entry(&root()?, id).ok_or("未找到此版本")?;
     let version = text(&dir, "project.json", 800 * 1024)

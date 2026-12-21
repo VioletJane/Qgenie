@@ -8447,13 +8447,22 @@ const FILE_LINK_IC =
     '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>' +
   '</svg>';
 
+// Historical file URLs are only hints. Never send a server path to the download endpoint.
+function webDelivery(target){
+  const match=/^(?:workspace:\/\/|file:\/\/\/[^?#\\]*\/data\/agent\/work\/)apk-([a-f0-9]{2,32})(\/app-debug\.apk)?$/.exec(target);
+  if(match)return {id:match[1],mode:match[2]?'debug':'source',href:'workspace://apk-'+match[1]+(match[2]||'')};
+  const draft=/^workspace:\/\/apk-(draft-[a-f0-9]+-[a-f0-9]+)\.json$/.exec(target);
+  if(draft)return {id:draft[1],mode:'draft',href:target};
+}
 function renderFileLinkHtml(label, target, isInlineCode) {
   const cleanTarget = String(target || '').trim();
-  const display = String(label || cleanTarget).trim();
+  const delivery=IS_WEB_MODE&&webDelivery(cleanTarget);
+  if(IS_WEB_MODE&&!delivery)return esc(label&&label!==target?label:baseName(cleanTarget));
+  const display=delivery?({debug:'下载 APK',source:'下载源码',draft:'下载草稿'})[delivery.mode]:String(label||cleanTarget).trim();
   const cls = isInlineCode ? 'md-file md-file-ic' : 'md-file';
   return (
-    '<a class="' + cls + '" href="#" data-file-path="' + escAttr(cleanTarget) + '"' +
-      ' title="在文件管理器中打开：' + escAttr(cleanTarget) + '">' +
+    '<a class="' + cls + '" href="#" data-file-path="' + escAttr(delivery?.href||cleanTarget) + '"' +
+      ' title="' + escAttr(delivery?display:'在文件管理器中打开：'+cleanTarget) + '">' +
       FILE_LINK_IC + '<span>' + esc(display) + '</span>' +
     '</a>'
   );
@@ -8798,6 +8807,15 @@ for (const flow of [$('agentFlow'), $('archiveChat')]) {
       e.preventDefault();
       const targetPath = fileLink.dataset.filePath || '';
       if (!targetPath) return;
+      if(IS_WEB_MODE){
+        const ref=webDelivery(targetPath);
+        if(!ref||fileLink.dataset.busy)return;
+        if(!workshopEnabled())return showStageToast('请先启用应用工坊');
+        fileLink.dataset.busy='1';
+        workshopDownload(ref.id,ref.mode).then(msg=>showStageToast(msg))
+          .catch(err=>showStageToast(String(err))).finally(()=>delete fileLink.dataset.busy);
+        return;
+      }
       invoke('open_path', { path: targetPath }).then(() => {
         fileLink.classList.remove('open-err');
         fileLink.classList.add('opened');
@@ -10221,11 +10239,11 @@ function appendArtifacts(turn,items,preview){
     const check={passed:'验证通过',failed:'验证失败',pending:'待验证'}[item.verification];
     el.querySelector('small').textContent=[item.summary||kind||'工作成果',check].filter(Boolean).join(' · ');
     el.querySelector('[data-dev-only]').textContent=item.plugin+' · '+item.id;
-    if(!preview&&!IS_WEB_MODE&&item.action!=='none'){
-      const view=resultViews.get(item.plugin);
+    const view=resultViews.get(item.plugin);
+    if(!preview&&item.action!=='none'&&(!IS_WEB_MODE||view||item.action==='settings')){
       const btn=document.createElement('button');
       btn.className='s-btn';btn.type='button';
-      btn.textContent=item.action==='settings'?'设置':view?.label||'打开插件';
+      btn.textContent=view?.label||(item.action==='settings'?'设置':'打开插件');
       btn.onclick=()=>{
         const plugin=PLUG_DATA?.items?.find(p=>p.id===item.plugin);
         if(PLUG_DATA?.items&&(!plugin?.enabled||plugin.error))return showStageToast('请先安装并启用对应插件');
@@ -10235,6 +10253,16 @@ function appendArtifacts(turn,items,preview){
         openPlugin(item.plugin);
       };
       el.append(btn);
+      if(view?.download&&item.kind===view.kind&&item.status==='ready'){
+        const save=document.createElement('button');
+        save.className='s-btn';save.textContent=view.downloadLabel;
+        save.onclick=async()=>{
+          save.disabled=true;
+          try{await view.download(item.id);}catch(e){showStageToast(String(e));}
+          finally{save.disabled=false;}
+        };
+        el.append(save);
+      }
     }
     turn.append(el);
   }
@@ -16469,7 +16497,10 @@ $('plugClose').addEventListener('click', closePlugin);
 /* ---- 设备与连接 / 数据与存储 / 关于：都靠 env_info + probe 的结果填 ---- */
 // 只在用户打开管理器时读取本机清单，联网由获取列表或新建页的下载按钮触发。
 // 兼容旧版工坊仅存储定位链接的会话。
-resultViews.set(WORKSHOP_ID,{label:'查看作品',open:openWorkshop,hideWorkspace:true});
+resultViews.set(WORKSHOP_ID,{
+  label:'查看作品',open:openWorkshop,hideWorkspace:true,kind:'app',
+  downloadLabel:'下载 APK',download:IS_WEB_MODE&&((id)=>workshopDownload(id,'debug'))
+});
 function legacyOutcome(state){
   return ({apk_pending:'已生成 · 修复待构建',apk_review:'已生成 · 验收未完成'})[state]||'';
 }
@@ -16507,6 +16538,21 @@ function legacyDelivery(box,t){
   if(actions.childNodes.length)box.append(actions);
 }
 
+function saveBlob(name,blob){
+  const a=document.createElement('a'),url=URL.createObjectURL(blob);
+  a.href=url;a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+const TEST_WORKSHOP_ID='com.qgenie.test-workshop';
+resultViews.set(TEST_WORKSHOP_ID,{
+  label:'测试工坊',open:()=>openSetWin('plug:'+TEST_WORKSHOP_ID),kind:'report',downloadLabel:'下载报告',
+  async download(id){
+    if(!/^T-[a-f0-9]{12}$/.test(id))throw Error('报告编号无效');
+    const text=await invoke('plugin_rt_call',{id:TEST_WORKSHOP_ID,method:'qa.markdown',params:{id}});
+    if(typeof text!=='string'||!text)throw Error('报告不可用');
+    saveBlob('QA-'+id+'.md',new Blob([text],{type:'text/markdown;charset=utf-8'}));
+  }
+});
 async function workshopDownload(id,mode,password){
   if(password && !window.isSecureContext)throw Error('请使用 HTTPS 或本机回环地址签名');
   const pending=invoke('workshop_prepare',{id,mode,password});
@@ -16520,10 +16566,7 @@ async function workshopDownload(id,mode,password){
     });
     const name=res.headers.get('content-disposition')?.match(/filename="([a-z0-9_.-]+)"/i)?.[1];
     if(res.ok&&name){
-      const a=document.createElement('a'),blob=await res.blob();
-      const url=URL.createObjectURL(blob);
-      a.href=url;a.download=name;a.click();
-      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      saveBlob(name,await res.blob());
       return '已请求下载 · '+name;
     }
     const reply=await res.json();
@@ -16725,7 +16768,7 @@ let refreshWorkshop;
           }
         }catch(e){panel.textContent=String(e);}
       });
-      if(item.version?.build&&PLUG_DATA?.items?.some(p=>p.id==='com.qgenie.test-workshop'&&p.enabled))button('交给测试工坊',()=>{
+      if(item.version?.build&&PLUG_DATA?.items?.some(p=>p.id===TEST_WORKSHOP_ID&&p.enabled))button('交给测试工坊',()=>{
         const key=currentKey(),serial=currentSerial();
         if(!key||!serial||IS_WEB_MODE&&!managedSlot({addr:serial}))return status('请先连接目标实例。');
         const draft=draftFor(key);

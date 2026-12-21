@@ -1,5 +1,5 @@
 import { definePlugin } from './sdk/index.js';
-import { compare, snapshot, publish } from './report.mjs';
+import { compare, snapshot, publish, renderReport } from './report.mjs';
 import { randomUUID } from 'node:crypto';
 
 import {labels,redact,ref,track,issues,needsTest,dismissed} from './issues.mjs';
@@ -313,8 +313,11 @@ export default definePlugin(ctx=>{
     for(const item of a.cases) {
       const i=r.cases.findIndex(c=>item.id!=null?c.id===item.id:c.title===item.title?.trim());
       const old=r.cases[i];
+      if(item.id!=null&&!old){
+        const ids=r.cases.map(c=>c.id).join('、')||'无';
+        throw Error('编号 '+String(item.id).slice(0,32)+' 不存在，本批未写入。本轮已有编号：'+ids+'。新建省略 id，例如 {"title":"启动","expected":"显示首页","status":"untested"}');
+      }
       try {
-      requireThat(item.id==null||old,'编号不存在，请用 test_report 核对本轮用例');
       if(item.merge_into!=null){
         const dest=r.cases.find(c=>c.id===item.merge_into);
         requireThat(item.id&&old.status==='untested'&&!old.photo&&!old.evidence&&!old.actual&&dest&&active(dest)&&dest!==old&&!a.capture&&
@@ -409,6 +412,11 @@ export default definePlugin(ctx=>{
     requireThat(other.id!==r.id&&other.package===r.package,'仅可比较同包的不同记录');
     return snapshot(other,other.cases);
   }
+  ctx.handle('qa.markdown',serial(async a=>{
+    const r=await read(a.id);
+    requireThat(r.finished,'请先完成测试报告');
+    return renderReport(r,compare(r,r.baseline),'md');
+  }));
   ctx.handle('qa.export',serial(async a=>{
     const r=await read(a.id);
     requireThat(r.at===a.at,'记录已变化，请刷新');
