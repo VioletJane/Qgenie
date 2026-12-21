@@ -550,6 +550,8 @@ pub fn probe(sdk: &SdkPaths) -> Probe {
     }
 }
 
+mod gpu;
+
 /// 尽量给一个 GPU 名字。用注册表读显示适配器比 WMI 快得多（WMI 要起来几百毫秒）。
 fn gpu_hint() -> String {
     #[cfg(windows)]
@@ -639,7 +641,11 @@ fn gpu_hint() -> String {
         RegCloseKey(hkey);
         best
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        gpu::linux_hint()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         String::new()
     }
@@ -1231,62 +1237,7 @@ pub fn online_local_names(sdk: &SdkPaths) -> Vec<String> {
         .cloned().collect()
 }
 
-#[cfg(windows)]
-use crate::platform::kill_pid;
-
-/// 启动时调用：清掉本程序之前留下的孤儿 track-devices。
-/// 只杀「命令行以 track-devices 结尾、且父进程已不存在」的，不会误伤别的东西。
-pub fn reap_stale_track() {
-    #[cfg(windows)]
-    {
-        let json = match crate::host::background("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Get-CimInstance Win32_Process -Filter \"Name='adb.exe'\" | \
-                 Where-Object { $_.CommandLine -match 'track-devices' } | \
-                 Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress",
-            ])
-            .output()
-        {
-            Ok(o) => String::from_utf8_lossy(&o.stdout).to_string(),
-            Err(_) => return,
-        };
-        let v: serde_json::Value = match serde_json::from_str(json.trim()) {
-            Ok(v) => v,
-            Err(_) => return,
-        };
-        let items: Vec<&serde_json::Value> = match v {
-            serde_json::Value::Array(ref a) => a.iter().collect(),
-            serde_json::Value::Object(_) => vec![&v],
-            _ => return,
-        };
-        let me = std::process::id();
-        for it in items {
-            let pid = it.get("ProcessId").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
-            let ppid = it.get("ParentProcessId").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
-            // 自己的不动；父进程还是自己的不动（正在进行时）
-            if pid == 0 || pid == me || ppid == me {
-                continue;
-            }
-            let parent_alive = crate::host::background("powershell")
-                .args([
-                    "-NoProfile",
-                    "-Command",
-                    &format!(
-                        "if (Get-Process -Id {} -ErrorAction SilentlyContinue) {{ 1 }} else {{ 0 }}",
-                        ppid
-                    ),
-                ])
-                .output()
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
-                .unwrap_or(true); // 判断不了就当活着，宁可不杀
-            if !parent_alive {
-                kill_pid(pid);
-            }
-        }
-    }
-}
+mod track;
 
 fn parse_track_list(text: &str) -> Vec<DeviceInfo> {
     let mut v = vec![];
@@ -1316,20 +1267,16 @@ pub fn start_track_devices(sdk: &SdkPaths) {
     if TRACK_STARTED.set(()).is_err() {
         return;
     }
-    reap_stale_track();
     let adb = sdk.adb.clone();
     std::thread::spawn(move || loop {
         if crate::host::services_stopped() { break; }
-        match crate::host::background(&adb)
-            .arg("track-devices")
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
+        match track::spawn(&adb) {
             Ok(mut child) => {
                 use std::io::Read;
-                if let Some(mut out) = child.stdout.take() {
-                    let _service = crate::host::Service::own(child);
+                let _job = track::bind(&child);
+                let out = child.stdout.take();
+                let _service = crate::host::Service::own(child);
+                if let Some(mut out) = out {
                     loop {
                         // 读 4 位长度
                         let mut len_buf = [0u8; 4];
