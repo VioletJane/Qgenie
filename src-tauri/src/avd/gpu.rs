@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn sysfs过滤虚拟帧缓冲且无依据返回空() {
         let dir = std::env::temp_dir().join(format!("qgenie-gpu-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
         assert_eq!(hint_from_drm(&dir), "");
         for (card, drv, v) in [("card0", "simpledrm", ""), ("card1", "ast", "0x1a03")] {
             let dev = dir.join(card).join("device");

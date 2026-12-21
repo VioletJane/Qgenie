@@ -443,7 +443,7 @@ fn scan_images(base: &Path) -> Vec<String> {
     out
 }
 
-fn total_mem_gb() -> f64 {
+pub(crate) fn total_mem_gb() -> f64 {
     #[cfg(target_os="linux")]
     if let Ok(info) = std::fs::read_to_string("/proc/meminfo") {
         if let Some(kib) = info.lines().find_map(|l| l.strip_prefix("MemTotal:")?

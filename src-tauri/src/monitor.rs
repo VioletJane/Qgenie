@@ -29,6 +29,7 @@ impl Sample {
         prev.retain(|_, p| p.at.elapsed().as_secs() < 10);
         if let Some(now) = self.1 {
             if let Some(old) = prev.get(&serial) {
+                if now.at <= old.at { return self.0; }
                 let dt = now.total - old.total;
                 if old.identity == now.identity && dt > 0.0 && now.busy >= old.busy {
                     self.0.cpu_pct = Some(((now.busy - old.busy) / dt * 100.0).clamp(0.0, 100.0));
@@ -58,6 +59,7 @@ pub(crate) fn collect(sdk: &avd::SdkPaths, procs: &Mutex<HashMap<String, Child>>
         if let Some(child) = procs.lock().unwrap().get_mut(&device.avd) {
             if let Ok(None) = child.try_wait() {
                 usage.source = "qemu";
+                usage.mem_total_gb = Some(avd::total_mem_gb()).filter(|n| *n > 0.);
                 native = qemu_usage(child.id()).map(|(cpu, mem)| (
                     child.id().to_string(), cpu, mem,
                     std::thread::available_parallelism().map_or(1., |n| n.get() as f64)
