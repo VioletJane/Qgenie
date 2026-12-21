@@ -56,7 +56,7 @@ try {
   assert.equal((await fetch(url+'/plugins/example/a.png')).status,401);
   const status=(await (await rpc('webui_status',headers)).json()).data;
   assert.ok(status.running && !status.token && !status.ctl_port && !status.mcp_enabled);
-  for(const cmd of ['webui_config_set','quit_app','pick_folder','adb_shell','developer_plan','android_install','workshop_export'])
+  for(const cmd of ['webui_config_set','quit_app','pick_folder','adb_shell','developer_plan','developer_install','android_install','workshop_export','workshop_prepare','workshop_file','workshop_list'])
     assert.equal((await (await rpc(cmd,headers)).json()).ok,false);
   assert.equal((await rpc('ctl_status',headers)).status,403);
   assert.ok(!existsSync(join(dir,'data','webview')));

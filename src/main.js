@@ -211,7 +211,7 @@ function webInvoke(cmd,args,signal) {
   return fetch('/api/invoke/' + encodeURIComponent(cmd), {
     method: 'POST', signal,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(/^(workshop_|developer_|component_)/.test(cmd) && {'X-Qgenie-Workshop':'1'}) },
     body: JSON.stringify(args || {}),
   }).then(async (res) => {
     if (res.status === 401) {
@@ -10419,14 +10419,11 @@ function onHistoryToggle(e) {
 /** 运行中：发送键换成打断键；结束：换回来。两处必须一起切，否则会出现
     「已经在跑还能再发一条」或者「跑完了没有发送键」这种卡死观感。 */
 const WORKSHOP_ID='com.qgenie.workshop';
-function canBuildApk(){
-  return (IS_WEB_MODE ? ENV_INFO?.apkBuild === true : true) && !!PLUG_DATA?.items?.some(p=>p.id===WORKSHOP_ID && p.enabled && !p.error);
-}
 function workshopEnabled(){
-  return !IS_WEB_MODE && canBuildApk();
+  return (!IS_WEB_MODE || ENV_INFO?.apkBuild === true) && !!PLUG_DATA?.items?.some(p=>p.id===WORKSHOP_ID && p.enabled && !p.error);
 }
 function hasSettings(p){
-  return p.id===WORKSHOP_ID?!IS_WEB_MODE:!!p.settings_entry;
+  return p.id===WORKSHOP_ID?(!IS_WEB_MODE||!!ENV_INFO?.apkBuild):!!p.settings_entry;
 }
 let linkedWorkspace=null;
 function paintWorkspace(item){
@@ -11061,7 +11058,7 @@ let slashShown = [];
 
 function slashMatch(typed) {
   const q = typed.toLowerCase();
-  return SLASH_CMDS.filter(c=>c.cmd.startsWith(q)&&(c.cmd!='/apk'||canBuildApk()));
+  return SLASH_CMDS.filter(c=>c.cmd.startsWith(q)&&(c.cmd!='/apk'||workshopEnabled()));
 }
 
 function renderSlashPalette() {
@@ -11144,7 +11141,7 @@ async function sendAgentCmd() {
   const typed = agentInp.value.trim();
   const apk = /^\/apk(?:\s|$)/i.test(typed);
   if (apk && IS_WEB_MODE && !ENV_INFO?.apkBuild) return flashInputHint('此服务未开放应用构建');
-  if(apk&&!canBuildApk())return flashInputHint('请先启用应用工坊插件');
+  if(apk&&!workshopEnabled())return flashInputHint('请先启用应用工坊插件');
   if (apk && typed.length === 4) return flashInputHint('例如 /apk 做一个番茄钟');
   if (apk && activeDraft.files.length) return flashInputHint('生成 APK 仅支持文字需求，请先移除附件');
   if (!apk && typed.startsWith('/')) {
@@ -16417,7 +16414,7 @@ function openPlugin(id, silent) {
   const row = ((PLUG_DATA && PLUG_DATA.items) || []).find((p) => p.id === id);
   if (!row || row.error) return false;
   if(id==='com.qgenie.workshop'){
-    if(!row.enabled||IS_WEB_MODE)return false;
+    if(!workshopEnabled())return false;
     if(!silent)openWorkshop();
     return true;
   }
@@ -16478,7 +16475,7 @@ function legacyOutcome(state){
 }
 function legacyDelivery(box,t){
   const goal=t.goal,reply=[t.attachments||t.reply,t.finished].join(' '),stats=t.apk_stats||latestUsage(t.steps);
-  if(IS_WEB_MODE || !box || (!stats?.apk_project&&!/^\/apk\s/i.test(goal||'')) || box.querySelector('.result-actions'))return;
+  if((IS_WEB_MODE && !workshopEnabled()) || !box || (!stats?.apk_project&&!/^\/apk\s/i.test(goal||'')) || box.querySelector('.result-actions'))return;
   const id=reply.match(/\[定位 APK\]\(workspace:\/\/apk-([a-f0-9]{2,32})\/app-debug\.apk\)/)?.[1];
   const draft=reply.match(/\[定位开发草稿\]\(workspace:\/\/apk-(draft-[a-f0-9]+-[a-f0-9]+)\.json\)/)?.[1];
   const failed=!id&&/模型思考|输出上限|输出额度|续写上限|未收到源码|上下文不足/.test(reply);
@@ -16508,6 +16505,32 @@ function legacyDelivery(box,t){
   }
   if(id||draft)add('查看作品',()=>openWorkshop(draft||id));
   if(actions.childNodes.length)box.append(actions);
+}
+
+async function workshopDownload(id,mode,password){
+  if(password && !window.isSecureContext)throw Error('请使用 HTTPS 或本机回环地址签名');
+  const pending=invoke('workshop_prepare',{id,mode,password});
+  password=null;
+  const {ticket}=await pending;
+  const until=Date.now()+25*60*1000;
+  while(Date.now()<until){
+    const res=await fetch('/api/invoke/workshop_file',{
+      method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Qgenie-Workshop':'1'},
+      body:JSON.stringify({ticket})
+    });
+    const name=res.headers.get('content-disposition')?.match(/filename="([a-z0-9_.-]+)"/i)?.[1];
+    if(res.ok&&name){
+      const a=document.createElement('a'),blob=await res.blob();
+      const url=URL.createObjectURL(blob);
+      a.href=url;a.download=name;a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      return '已请求下载 · '+name;
+    }
+    const reply=await res.json();
+    if(!reply.ok)throw Error(reply.error||'下载失败');
+    await new Promise(resolve=>setTimeout(resolve,1200));
+  }
+  throw Error('交付等待超时，请检查构建状态');
 }
 
 let workGesture;
@@ -16581,12 +16604,18 @@ let refreshWorkshop;
         };
         no.focus();
       }
-      primary.textContent=draft?'查看草稿':'安装';
+      async function download(b){
+        b.disabled=true;status('正在准备下载…');
+        try{status(await workshopDownload(item.id,draft?'draft':'debug'));}
+        catch(e){status(String(e));}finally{b.disabled=false;}
+      }
+      primary.textContent=draft?'查看草稿':IS_WEB_MODE?'下载 APK':'安装';
       primary.onclick=()=>{
         if(draft){
           panelFor([draft.request,(draft.files||[]).join(' · '),...(draft.plan||[]).map((s,i)=>(i<draft.done?'✓ ':'· ')+s)].filter(Boolean).join('\n')||'暂无开发记录');
           return;
         }
+        if(IS_WEB_MODE)return download(primary);
         const view=agentView(),serial=currentSerial();
         if(!serial||!view.key)return status('请先连接目标设备。');
         confirmWork('安装到「'+selected+'」可能覆盖同包名应用，不会自动启动。','确认安装',async()=>{
@@ -16595,7 +16624,7 @@ let refreshWorkshop;
           status('已安装「'+item.label+'」到 '+view.key);
         });
       };
-      button(draft?'定位草稿':'定位 APK',()=>open(draft?'':'/app-debug.apk'));
+      if(!IS_WEB_MODE)button(draft?'定位草稿':'定位 APK',()=>open(draft?'':'/app-debug.apk'));
       const assets=Object.entries(item.assets||{});
       if(assets.length)button('资源清单',()=>{
         const total=assets.reduce((sum,[,file])=>sum+file.bytes,0);
@@ -16613,7 +16642,8 @@ let refreshWorkshop;
         }
         panel.append(list);
       });
-      button('导出',async b=>{
+      if(IS_WEB_MODE && draft)button('下载草稿',download);
+      if(!IS_WEB_MODE)button('导出',async b=>{
         try{
           const dest=await withPicker(b,()=>invoke('pick_folder',{purpose:'workshop'}));
           if(dest&&b.isConnected&&visible())status('已导出到 '+await invoke('workshop_export',{id:item.id,dest}));
@@ -16621,7 +16651,7 @@ let refreshWorkshop;
       });
       if(!draft){
         button('工程与发布',()=>{
-          const panel=panelFor('导出独立 Gradle 工程，或在本机签名 Release APK。');
+          const panel=panelFor(IS_WEB_MODE?'下载 Gradle 工程或已签名的 Release APK。':'导出独立 Gradle 工程，或在本机签名 Release APK。');
           const row=document.createElement('div');row.className='work-delivery';
           const mode=document.createElement('select');
           for(const [v,t] of [['source','工程 ZIP'],['reuse','复用发布密钥'],['create','新建发布密钥']])mode.add(new Option(t,v));
@@ -16632,7 +16662,10 @@ let refreshWorkshop;
             pass.hidden=mode.value==='source';pass.value='';
             note.textContent=pass.hidden?'含源码、资源和构建配置，不含密钥。':
               (mode.value==='create'?'请选私密目录并备份密钥与密码。':'选择已有密钥所在目录。')+item.package+'.p12 · 仅分享 APK。发布签名不能直接覆盖调试版。';
-            go.textContent=pass.hidden?'选择目录并导出':'选择目录并签名';
+            if(IS_WEB_MODE){
+              if(!pass.hidden)note.textContent=(mode.value==='create'?'请保存密码。':'请输入原密码。')+'密钥保存在服务器，请管理员单独备份。';
+              go.textContent=pass.hidden?'下载工程':'签名并下载';
+            }else go.textContent=pass.hidden?'选择目录并导出':'选择目录并签名';
           };
           mode.onchange();row.append(mode,pass,go);panel.append(row,note);
           go.onclick=async()=>{
@@ -16640,6 +16673,12 @@ let refreshWorkshop;
             if(action!=='source'&&!/^[!-~]{12,128}$/.test(pass.value)){note.textContent='需要 12–128 位可见 ASCII 字符，不能有空格';return;}
             mode.disabled=pass.disabled=true;
             try{
+              if(IS_WEB_MODE){
+                go.disabled=true;note.textContent=action==='source'?'正在打包…':'正在编译与验签…';
+                const task=workshopDownload(item.id,action,pass.value||null);
+                pass.value='';note.textContent=await task;
+                return;
+              }
               const dest=await withPicker(go,()=>invoke('pick_folder',{purpose:'workshop'}));
               if(!dest||!panel.isConnected||!visible())return;
               go.disabled=true;note.textContent=action==='source'?'正在导出…':'正在编译与验签，请稍候…';
@@ -16649,7 +16688,7 @@ let refreshWorkshop;
             finally{mode.disabled=pass.disabled=go.disabled=false;pass.value='';}
           };
         });
-        button('打开已安装应用',async()=>{
+        if(!IS_WEB_MODE)button('打开已安装应用',async()=>{
           const avd=currentKey(),serial=currentSerial();
           if(!avd||!serial)return status('请先连接目标设备。');
           try{
@@ -16657,8 +16696,8 @@ let refreshWorkshop;
             status('已打开「'+avd+'」上安装的版本');
           }catch(e){status(String(e));}
         });
-        if(item.editable)button('源码工程',()=>open(''));
-        if(item.log&&isDevMode())button('构建日志',()=>open('/build.log'));
+        if(!IS_WEB_MODE&&item.editable)button('源码工程',()=>open(''));
+        if(!IS_WEB_MODE&&item.log&&isDevMode())button('构建日志',()=>open('/build.log'));
       button('版本记录',async()=>{
         card.querySelector('.work-review')?.remove();
         const panel=document.createElement('div');panel.className='work-review';card.append(panel);
@@ -16681,7 +16720,7 @@ let refreshWorkshop;
           }
         }catch(e){panel.textContent=String(e);}
       });
-      button('设备验收',()=>{
+      if(!IS_WEB_MODE)button('设备验收',()=>{
         card.querySelector('.work-review')?.remove();
         const panel=document.createElement('div');panel.className='work-review';card.append(panel);
         const targets=devices.filter(d=>d.state==='device'&&d.avd&&d.serial);
@@ -16725,7 +16764,7 @@ let refreshWorkshop;
       });
 
       }
-      button('移除',()=>confirmWork('移除此'+(draft?'草稿':'版本')+'？文件会保留在工作目录的 .removed- 备份中，不影响设备上的应用。','确认移除',async()=>{
+      if(!IS_WEB_MODE)button('移除',()=>confirmWork('移除此'+(draft?'草稿':'版本')+'？文件会保留在工作目录的 .removed- 备份中，不影响设备上的应用。','确认移除',async()=>{
         await invoke('workshop_discard',{id:item.id});
         await refreshWorkshop();
       }));
@@ -16845,25 +16884,25 @@ let refreshWorkshop;
       reference=out.toDataURL();end(true);
     };
   }
-  $('workCrop').onclick=()=>capture(true);
-  $('workDemo').onclick=()=>capture(false);
+  if(IS_WEB_MODE)$('workCrop').parentElement.remove();
+  else $('workCrop').onclick=()=>capture(true);
+  if(!IS_WEB_MODE)$('workDemo').onclick=()=>capture(false);
 
 })();
 
 async function refreshDevKit(){
-  if (IS_WEB_MODE) return;
+  if (IS_WEB_MODE && !workshopEnabled()) return;
   try {
     const s=await invoke('developer_status');
     if (!s?.missing) return;
     $('devKit').textContent=s.missing.length?'准备环境':'重新自检';
     $('devKitStatus').textContent=s.ready?'已就绪 · 可构建 APK':s.missing.length?'按需安装，完成后自动编译测试 APK':'组件已安装，尚未通过自检';
-    $('devKitStatus').title=s.path;
+    $('devKitStatus').title=s.path||'';
   } catch(e) { $('devKitStatus').textContent=String(e); }
 }
 (function bindAndroidRepo(){
   const dialog = $('androidRepo');
   $('androidEntry').hidden = $('imgOnline').hidden = IS_WEB_MODE;
-  if (IS_WEB_MODE) return;
   let local, online, action, job, timer, seq=0, configView, loading=false, pendingId;
   let kit=false;
   const info = text => { $('repoInfo').textContent = text || ''; };
@@ -16995,7 +17034,7 @@ async function refreshDevKit(){
     $('repoApply').disabled=true; $('repoBack').disabled=true;
     try{
       if(request.remove) await invoke('android_remove',{id:request.id});
-      else await invoke('android_install',request);
+      else await invoke(IS_WEB_MODE?'developer_install':'android_install',request);
       if(!current(v)){
         if(!request.remove && !dialog.open){pendingId=request.id;watch(seq);}
         return;

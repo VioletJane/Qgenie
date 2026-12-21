@@ -1,4 +1,8 @@
-//! Desktop-only view over APK builds and resumable Kotlin drafts. No index or background watcher.
+//! Shared view over APK builds and resumable Kotlin drafts. No index or background watcher.
+#[cfg(all(feature="server",not(feature="desktop"),target_os="linux",target_arch="x86_64"))]
+mod jobs;
+#[cfg(all(feature="server",not(feature="desktop"),target_os="linux",target_arch="x86_64"))]
+pub(crate) mod web;
 pub(crate) mod assets;
 pub(crate) mod checks;
 use assets::Assets;

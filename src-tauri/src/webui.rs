@@ -1373,6 +1373,34 @@ fn dispatch_http_req(
         return write_json(writer,"403 Forbidden",&serde_json::json!({"ok":false,"error":"独立服务只提供 WebUI"}),&cache_no,keep_alive).is_ok();
     }
 
+    #[cfg(all(feature="server",not(feature="desktop"),target_os="linux",target_arch="x86_64"))]
+    if let Some(cmd) = req.path.strip_prefix("/api/invoke/") {
+        if crate::workshop::web::handles(cmd) {
+            // Custom header prevents opaque plugin frames and cross-site form submissions.
+            let sid = extract_cookie(&req.headers, COOKIE_NAME).unwrap_or_default();
+            if req.method != "POST" || !rt().lock().unwrap().valid_session(&sid)
+                || req.headers.get("x-qgenie-workshop").map(String::as_str) != Some("1")
+                || req.headers.get("sec-fetch-site").is_some_and(|s| s != "same-origin")
+                || !crate::providers::server_builds() || !crate::plugin::workshop_enabled() {
+                return write_json(writer,"403 Forbidden",&serde_json::json!({"ok":false,"error":"工坊未开放或会话失效"}),&cache_no,keep_alive).is_ok();
+            }
+            let result = crate::workshop::web::dispatch(app,cmd,body,&sid);
+            let payload = match result {
+                Ok(crate::workshop::web::Reply::File(name,mut file)) => {
+                    let Ok(meta) = file.metadata() else { return false };
+                    let header = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{name}\"\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",meta.len());
+                    if writer.write_all(header.as_bytes()).is_ok() {
+                        let _ = std::io::copy(&mut file,writer);
+                    }
+                    return false;
+                }
+                Ok(crate::workshop::web::Reply::Data(data)) => serde_json::json!({"ok":true,"data":data}),
+                Err(error) => serde_json::json!({"ok":false,"error":error}),
+            };
+            return write_json(writer,"200 OK",&payload,&cache_no,keep_alive).is_ok();
+        }
+    }
+
     // 5) 统一 RPC 桥接：POST /api/invoke/<cmd>
     if req.method == "POST" && (req.path.starts_with("/api/invoke/") || req.path.starts_with("/api/ctl/")) {
         let cmd = req.path.rsplit('/').next().unwrap_or("");
