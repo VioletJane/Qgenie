@@ -16616,8 +16616,12 @@ let refreshWorkshop;
           return;
         }
         if(IS_WEB_MODE)return download(primary);
+        installBuild();
+      };
+      function installBuild(){
         const view=agentView(),serial=currentSerial();
         if(!serial||!view.key)return status('请先连接目标设备。');
+        if(IS_WEB_MODE&&!managedSlot({addr:serial}))return status('请选择本机 ReDroid 实例。');
         confirmWork('安装到「'+selected+'」可能覆盖同包名应用，不会自动启动。','确认安装',async()=>{
           if(!view.visible()||serial!==currentSerial())throw Error('设备已切换，请重新选择。');
           await invoke('workshop_install',{avd:view.key,serial,id:item.id});
@@ -16688,7 +16692,8 @@ let refreshWorkshop;
             finally{mode.disabled=pass.disabled=go.disabled=false;pass.value='';}
           };
         });
-        if(!IS_WEB_MODE)button('打开已安装应用',async()=>{
+        if(IS_WEB_MODE)button('安装到实例',installBuild);
+        button('打开已安装应用',async()=>{
           const avd=currentKey(),serial=currentSerial();
           if(!avd||!serial)return status('请先连接目标设备。');
           try{
@@ -16720,10 +16725,18 @@ let refreshWorkshop;
           }
         }catch(e){panel.textContent=String(e);}
       });
-      if(!IS_WEB_MODE)button('设备验收',()=>{
+      if(item.version?.build&&PLUG_DATA?.items?.some(p=>p.id==='com.qgenie.test-workshop'&&p.enabled))button('交给测试工坊',()=>{
+        const key=currentKey(),serial=currentSerial();
+        if(!key||!serial||IS_WEB_MODE&&!managedSlot({addr:serial}))return status('请先连接目标实例。');
+        const draft=draftFor(key);
+        if(draft.text||draft.files.length||draft.reference||agentInp.value)return status('请先处理当前输入框中的草稿。');
+        draft.text='使用测试工坊（com.qgenie.test-workshop）测试 '+item.package+'，设备 '+serial+'，构建 '+item.id+'。先核对安装版本，不一致时停止。优先续测同构建，已有旧版记录则回归，实测主要功能并生成报告。';
+        closeSetWin();showDraft(draft);agentInp.focus();
+      });
+      button('设备验收',()=>{
         card.querySelector('.work-review')?.remove();
         const panel=document.createElement('div');panel.className='work-review';card.append(panel);
-        const targets=devices.filter(d=>d.state==='device'&&d.avd&&d.serial);
+        const targets=devices.filter(d=>d.state==='device'&&d.avd&&d.serial&&(!IS_WEB_MODE||managedSlot({addr:d.serial})));
         panel.textContent=targets.length?'逐台安装并启动，可能覆盖同包名应用。仅检查启动稳定性。':'暂无已连接设备';
         const checks=targets.map(d=>{
           const label=document.createElement('label'),cb=document.createElement('input'),note=document.createElement('span');
@@ -16738,7 +16751,7 @@ let refreshWorkshop;
           input.type='checkbox';box.append(input,text);opts.append(box);return {id,input};
         });
         extra.append('逐项临时切换，结束后恢复。飞行模式可能中断网络，冷启动会停止目标应用。升级仅核验私有目录标记。');
-        const restore=document.createElement('button');restore.className='s-btn';restore.textContent='恢复环境';extra.append(restore);panel.append(extra);
+        const restore=document.createElement('button');restore.className='s-btn';restore.textContent='恢复环境';extra.append(restore);if(!IS_WEB_MODE)panel.append(extra);
         const save=document.createElement('input'),label=document.createElement('label');
         save.type='checkbox';label.append(save,'保存首次验收截图到本机（含状态栏）');panel.append(label);
         const go=document.createElement('button');go.className='s-btn primary';go.textContent='确认安装并验收';panel.append(go);
@@ -16754,7 +16767,7 @@ let refreshWorkshop;
           for(const {d,note} of chosen){
             if(!panel.isConnected||!visible()||ticket!==generation)break;
             note.textContent=d.avd+' · 检查中…';
-            try{note.textContent=d.avd+' · '+await invoke('workshop_check',{avd:d.session_key||d.avd,serial:d.serial,id:item.id,preview:save.checked,profiles,upgrade,restore:restoreOnly});}
+            try{note.textContent=d.avd+' · '+await invoke('workshop_check',{avd:d.session_key||d.avd,serial:d.serial,id:item.id,preview:save.checked,...(!IS_WEB_MODE&&{profiles,upgrade,restore:restoreOnly})});}
             catch(e){note.textContent=d.avd+' · '+String(e);}
           }
           restore.disabled=false;

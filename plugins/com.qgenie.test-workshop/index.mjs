@@ -210,6 +210,7 @@ export default definePlugin(ctx=>{
     }
     if(a.action==='resume') {
       const r=await read(a.run);
+      requireThat(!a.build||a.build===r.build,'指定构建与测试记录不符，请按构建查询或从原记录发起回归');
       await target(a.device,r);
       if(!r.finished)await verify(r);
       const followups=(await index()).filter(x=>x.base===r.id).slice(0,5).map(({id,build,device,finished,counts})=>({run:id,build,device,finished,counts}));
