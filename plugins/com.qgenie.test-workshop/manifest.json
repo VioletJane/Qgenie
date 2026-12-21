@@ -39,7 +39,7 @@
   "tools": [
     {
       "name": "test_open",
-      "description": "按任务列出测试，创建、恢复或回归。resume 返回完整编号索引，regress 用旧 run 创建独立复测。",
+      "description": "按任务列出测试，创建、恢复或回归。工坊应用须先在目标实例安装对应构建再建档。resume 返回完整编号索引，regress 用旧 run 创建独立复测。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -288,7 +288,7 @@
     },
     {
       "name": "test_report",
-      "description": "查询索引、验收差异和待办。finish=true 收尾，未测先补测或填写 partial_reason。format 仅按要求导出。",
+      "description": "查询索引、验收差异和待办。finish=true 收尾，未测先补测或填写 partial_reason。完成后可从成果卡下载，无需找文件。仅用户明确要求写入宿主目录时传 format。",
       "parameters": {
         "type": "object",
         "properties": {

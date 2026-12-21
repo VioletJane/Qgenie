@@ -402,13 +402,48 @@ impl Catalog {
         }
         (lines.join("\n"), sources, guides)
     }
+    // Diagnostics only. Never register a tool or grant access after dispatch.
+    pub fn unavailable(&self, name: &str, offered: &Value, registry: &Registry) -> String {
+        let visible = task::names(offered);
+        let can_load = visible.contains(&"load_tools");
+        let hint = |key: &str| format!("工具不可用：尚未加载。调用 load_tools(names=[\"{key}\"]) 后下一轮再使用。");
+        if visible.is_empty() || name == "load_tools" {
+            return "工具不可用：本轮没有可加载的工具组，请按当前清单继续。".into();
+        }
+        if let Some(g) = self.group_for(name) {
+            if !self.valid(&g.id) { return "工具不可用：插件已停用。".into(); }
+            if self.active.contains(&g.id) { return "工具不可用：扩展已加载，请在下一轮核对工具名。".into(); }
+            if can_load { return hint(&g.id); }
+        }
+        if self.restricted(name) {
+            return "工具不可用：网页会话不开放宿主工作区，只能使用已授权的工程挂载。".into();
+        }
+        if let Some(p) = providers::ALL.iter().find(|p| p.id==name || task::names(&(p.tools)()).contains(&name)) {
+            return if self.remote && (!p.server || !providers::server_builds()) {
+                "工具不可用：当前服务未开放此扩展。".into()
+            } else { "工具不可用：扩展未启用或本次会话未获授权。".into() };
+        }
+        if task::names(&registry.specs).contains(&name) {
+            if registry.group(name).is_some_and(|id| !self.valid(id)) { return "工具不可用：插件已停用或授权已撤销。".into(); }
+            if can_load {
+                if let Some(group) = task::group_of(name) { return hint(group); }
+                if crate::tool::def(name).is_none() { return hint(name); }
+            }
+            return "工具不可用：当前模式未开放此操作。".into();
+        }
+        if crate::tool::def(name).is_some() { return "工具不可用：请检查当前模式或平台是否支持。".into(); }
+        if plugin::scan().1.iter().any(|p| !p.enabled && (p.id==name || p.tools.iter().any(|t|t==name))) {
+            return "工具不可用：对应插件未启用，请用户检查插件设置。".into();
+        }
+        "工具不可用：未找到该名称，请核对本轮清单，不要猜测工具名。".into()
+    }
+    fn restricted(&self, name: &str) -> bool {
+        self.remote && (task::group_of(name)==Some("workspace") || name=="workspace")
+    }
     fn scoped_specs(&self, registry: &Registry) -> Value {
         let mut all = registry.specs.clone();
         if self.remote {
-            all.as_array_mut().unwrap().retain(|spec| !matches!(
-                spec["function"]["name"].as_str(),
-                Some("run" | "unpack" | "write_file" | "edit_file" | "list_files" | "search_files")
-            ));
+            all.as_array_mut().unwrap().retain(|spec| !self.restricted(spec["function"]["name"].as_str().unwrap_or_default()));
         }
         all
     }
@@ -523,9 +558,21 @@ impl Catalog {
         let mut notes=Vec::new();
         if !groups.is_empty() {notes.push(self.activate(&groups)?);}
         if !rest.is_empty() {
-            match task.load(&json!({"names":rest}), &self.scoped_specs(registry)) {
+            let scoped = self.scoped_specs(registry);
+            if rest.iter().any(|key| self.restricted(key.as_str().unwrap_or_default())) {
+                let why = "网页会话不支持加载宿主工作区工具";
+                if notes.is_empty() {return Err(why.into());}
+                notes.push(why.into());
+                rest.retain(|key| !self.restricted(key.as_str().unwrap_or_default()));
+                if rest.is_empty() {return Ok(notes.join(" "));}
+            }
+            match task.load(&json!({"names":rest}), &scoped) {
                 Ok(note)=>notes.push(note),
-                Err(e) if notes.is_empty()=>return Err(format!("{e}{}",self.hint())),
+                Err(_) if rest.len() == 1 && notes.is_empty() => {
+                    let key = rest[0].as_str().unwrap_or_default();
+                    return Err(self.unavailable(key, &scoped, registry));
+                }
+                Err(e) if notes.is_empty()=>return Err(e),
                 Err(e)=>notes.push(format!("其余工具组未加载：{e}")),
             }
         }
@@ -606,6 +653,19 @@ mod tests {
         assert!(catalog.load(&mut task, &json!({"names":["workspace"]}), &reg).is_err());
         reg.mount("example", "test");
         let tools = catalog.available(&task, &mut reg);
+        assert!(catalog.unavailable("run", &tools, &reg).contains("网页"));
+        assert!(catalog.unavailable("inspect_apk", &tools, &reg).contains("transfer"));
+        assert!(!catalog.unavailable("load_tools", &json!([]), &reg).contains("load_tools("));
+        assert!(catalog.unavailable("unknown_example", &tools, &reg).contains("名称"));
+        assert!(catalog.load(&mut task, &json!({"names":["unknown_example"]}), &reg).unwrap_err().contains("名称"));
+        let batch = |n| {
+            let edit=json!({"path":"@example/A.kt","old":"a","new":"b"});
+            let op=ToolCall{name:"edit_file".into(),id:"b".into(),args:json!({"edits":vec![edit;n]})};
+            reg.resolve(&op,&tools).map(|_| ())
+        };
+        assert!(batch(0).is_err());
+        assert!(batch(12).is_ok());
+        assert!(batch(13).unwrap_err().contains("12"));
         let write = |path: &str| {
             let call = ToolCall {name:"write_file".into(),id:"op".into(),args:json!({"path":path,"content":"x"})};
             reg.resolve(&call, &tools)
@@ -736,6 +796,7 @@ mod provider_tests {
         let first = c.available(&t, &mut reg);
         assert!(first.to_string().contains(DEMO.id));
         assert!(!task::names(&first).contains(&"demo_read"));
+        assert!(c.unavailable("demo_read", &first, &reg).contains(DEMO.id));
         assert!(!c.prompt().0.contains("demo-guide"));
         assert!(c.read("org.example.demo/../guide.md").is_err());
         assert!(c.read("org.example.unknown").unwrap_err().contains(DEMO.id));

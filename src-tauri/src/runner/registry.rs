@@ -122,10 +122,14 @@ impl Registry {
             if matches!(name,"read"|"edit_file") {
                 params["properties"]["symbol"] = json!({"type":"string","description":"仅挂载工程内的符号"});
             }
+            if name == "read" {
+                params["properties"]["lines"]["maximum"] = json!(500);
+                params["properties"]["lines"]["description"] = json!("普通工作区默认 200 行、上限 400，工程默认 160 行、上限 500");
+            }
             if name == "edit_file" {
                 params["properties"]["from"] = json!({"type":"integer","minimum":1});
                 let item = params.clone();
-                params["properties"]["edits"] = json!({"type":"array","description":"同一挂载内原子修改，不能混用单项参数","items":item});
+                params["properties"]["edits"] = json!({"type":"array","minItems":1,"maxItems":12,"description":"同一挂载每批 1–12 项，超出请拆批。单批原子修改，不能混用单项参数","items":item});
                 params["required"] = json!([]);
             }
             if name == "search_files" {
@@ -186,6 +190,9 @@ impl Registry {
             .unwrap_or_default()
     }
     pub fn resolve(&self, call: &ToolCall, tools: &Value) -> Result<&Owner, String> {
+        self.resolve_with(call, tools, || "工具不可用，请核对本轮工具清单".into())
+    }
+    pub fn resolve_with(&self, call: &ToolCall, tools: &Value, missing: impl FnOnce() -> String) -> Result<&Owner, String> {
         let Some(spec) = tools.as_array().and_then(|l| {
             l.iter()
                 .find(|d| d["function"]["name"] == call.name)
@@ -200,7 +207,7 @@ impl Registry {
                     }
                 })
         }) else {
-            return Err("工具不可用。仅调用本轮已提供的工具，按需从扩展索引加载。".into());
+            return Err(missing());
         };
         let entry = self.entries.get(&call.name).ok_or("未注册的工具")?;
         match &entry.owner {
@@ -573,6 +580,11 @@ fn enforce_tool_boundaries() {
         )
         .is_ok()
     };
+    assert!(ok("wait", json!({"seconds":300})));
+    assert!(!ok("wait", json!({"seconds":301})));
+    assert!(!ok("wait_for", json!({"condition":"text:ok","timeout":0})));
+    assert!(ok("screen", json!({"compare":["A","B"]})));
+    assert!(!ok("screen", json!({"compare":["A"]})));
     assert!(ok("logs", json!({})));
     assert!(!ok("logs", json!({"clear":true})));
     assert!(crate::debug::classify_shell_cmd("logcat -d -c", false).is_err());

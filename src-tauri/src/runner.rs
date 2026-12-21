@@ -1946,8 +1946,8 @@ fn core_specs(debug_mode:bool)->serde_json::Value{
             "description": "返回带编号的元素表，可选附图。无有效控件树时尝试自动附图。",
             "parameters": {"type": "object", "properties": {
                 "image": {"type": "boolean", "description": "设为 true 附带当前截图，默认标注可操作编号。"},
-                "save_as":{"type":"string","description":"本任务暂存无标注整屏缩略图，最多8张，同名更新。"},
-                "compare":{"type":"array","items":{"type":"string"},"minItems":2,"maxItems":6,"description":"单独传入暂存图名列表，按顺序拼图对照，不操作设备。"},
+                "save_as":{"type":"string","minLength":1,"maxLength":24,"description":"本任务暂存无标注整屏缩略图，最多8张，同名更新。"},
+                "compare":{"type":"array","uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":24},"minItems":2,"maxItems":6,"description":"单独传入暂存图名列表，按顺序拼图对照，不操作设备。"},
                 "grid":{"type":"boolean","description":"附带原像素坐标网格"},
                 "crop":{"type":"array","items":{"type":"integer","minimum":0},"minItems":4,"maxItems":4,"description":"局部放大 [左,上,宽,高]，仅观察；操作用原图坐标"},
                 "marks":{"type":"boolean","description":"false 返回无标注原图，适合检查视觉设计。"},
@@ -2002,14 +2002,14 @@ fn core_specs(debug_mode:bool)->serde_json::Value{
                 "kind": {"type":"string","enum":WAIT_KINDS},
                 "value": {"type":"string","description":"条件值，多个文字用 | 分隔。change、loaded 可省略。"},
                 "condition": {"type": "string", "description": "兼容旧写法，如 text:完成、file:Download/*.apk。"},
-                "timeout": {"type": "integer", "description": "最多等多少秒，默认 60，上限 300。"}
+                "timeout": {"type": "integer", "minimum":1,"maximum":300,"description": "最长等待秒数，默认 60。"}
             }, "additionalProperties": false}
         }},
         {"type": "function", "function": {
             "name": "wait",
             "description": "固定时长等待；按条件等待用 wait_for，不轮询 screen。",
             "parameters": {"type": "object", "properties": {
-                "seconds": {"type": "integer", "description": "等多少秒（1-300）。"}
+                "seconds": {"type": "integer", "minimum":1,"maximum":300,"description": "等待秒数。"}
             }, "additionalProperties": false}
         }},
         {"type": "function", "function": {
@@ -2061,9 +2061,9 @@ fn core_specs(debug_mode:bool)->serde_json::Value{
             "description": "按行读取工作区文本，包括 spill/ 中的长输出，支持分页。",
             "parameters": {"type": "object", "properties": {
                 "path": {"type": "string", "description": "工作区里的相对路径，例如 spill/r3c1_screen.log"},
-                "from": {"type": "integer", "description": "可选：从第几行开始，默认 1"},
+                "from": {"type": "integer","minimum":1,"description": "起始行，默认 1"},
                 "column":{"type":"integer","minimum":1,"description":"起始行的字符列，默认 1，按返回游标续读"},
-                "lines": {"type": "integer", "description": "可选：读多少行，默认 200，上限 400"}
+                "lines": {"type": "integer","minimum":1,"maximum":400,"description": "读取行数，默认 200"}
             }, "required": ["path"], "additionalProperties": false}
         }},
         {"type": "function", "function": {
@@ -2081,10 +2081,10 @@ fn core_specs(debug_mode:bool)->serde_json::Value{
                 "language":{"type":"string","enum":["python","javascript"]},
                 "script":{"type":"string","description":"完整 UTF-8 源码，不带解释器、围栏或 Shell 包装。JavaScript 使用 CommonJS。"},
                 "cmd": {"type": "string", "description": "单条命令，如 python --version"},
-                "inputs":{"type":"array","items":{"type":"string"},"description":"仅 node：独立临时目录，脚本自动复制，另列要读取的工作区文件"},
-                "outputs":{"type":"array","items":{"type":"string"},"description":"仅 node：成功后保留的工作区新文件，未列出即丢弃，不覆盖，最多 120 秒"},
+                "inputs":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":180},"description":"仅 node，路径限 180 字节：独立临时目录，脚本自动复制，另列要读取的工作区文件"},
+                "outputs":{"type":"array","maxItems":16,"items":{"type":"string","minLength":1,"maxLength":180},"description":"仅 node，路径限 180 字节：成功后保留的工作区新文件，未列出即丢弃，不覆盖，最多 120 秒"},
                 "reason": {"type": "string", "description": "可选：一句话说明在电脑上执行该命令的目的"},
-                "timeout": {"type": "integer", "description": "可选：最多跑多少秒，默认 120，上限 600。"}
+                "timeout": {"type": "integer","minimum":1,"maximum":600,"description": "秒，默认 120。Node 最长 120 秒，其他程序最短 5 秒。"}
             }, "required": [], "additionalProperties": false}
         }},
         {"type": "function", "function": {
@@ -3536,7 +3536,8 @@ pub fn run(
 
             use registry::Owner;
             catalog.refresh();
-            let dispatch=registry.resolve(call,tools.as_ref().unwrap_or(&serde_json::Value::Null))
+            let offered = tools.as_ref().unwrap_or(&serde_json::Value::Null);
+            let dispatch=registry.resolve_with(call, offered, || catalog.unavailable(&call.name, offered, &registry))
                 .and_then(|owner|{if batch{flow::check_device(rt)?;}Ok(owner)})
                 .and_then(|owner| match downloads.conflict(call).or_else(||catalog.denial(call).map(str::to_owned)){
                     Some(reason)=>Err(reason.into()),

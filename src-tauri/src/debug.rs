@@ -778,25 +778,58 @@ fn short_cls(component: &str) -> String {
     }
 }
 
-/// 把应用画像整理成一段给模型读的文本。
+fn package_error(pkg: &str, success: bool, list: &str) -> &'static str {
+    let mut lines = list.lines().map(str::trim).filter(|s| !s.is_empty());
+    if !success || lines.any(|s| !s.starts_with("package:")) {
+        "设备包管理器未就绪，请稍后重试"
+    } else if list.lines().any(|s| s.trim().strip_prefix("package:") == Some(pkg)) {
+        "应用已安装，但无法读取 APK 路径，请检查设备访问权限"
+    } else {
+        "当前用户未安装该应用，请先确认目标实例并安装指定构建，再开始测试"
+    }
+}
+
 // Hash the installed base APK on-device. Never interpolate a caller-supplied filesystem path.
 pub(crate) fn installed_build(adb:&str,serial:&str,pkg:&str)->Result<serde_json::Value,String>{
     if !is_valid_pkg(pkg)||pkg.trim()!=pkg||!pkg.starts_with(|c:char|c.is_ascii_alphabetic()){return Err("包名无效".into());}
-    let query=|args:&[&str]|{
-        let mut cmd=crate::host::background(adb);
-        cmd.args(["-s",serial,"shell"]).args(args);
-        crate::ui::Budget::default().output(&mut cmd).map(|v|String::from_utf8_lossy(&v).into_owned())
+    let budget = crate::ui::Budget::default();
+    let query = |args: &[&str]| {
+        let run = |parts: &[&str]| {
+            let mut cmd = crate::host::background(adb);
+            cmd.args(["-s", serial]).args(parts);
+            budget.output_with_status(&mut cmd)
+        };
+        let output = run(&[&["shell"][..], args].concat())?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let checksum = args[0] == "sha256sum";
+        let valid = if checksum { !text.trim().is_empty() } else { text.trim_start().starts_with("package:") };
+        if output.status.success() && valid {
+            return Ok(text.into_owned());
+        }
+        let state = run(&["get-state"])?;
+        if !state.status.success() || state.stdout.trim_ascii() != b"device" {
+            return Err("设备离线或未授权，请确认实例连接后重试".to_owned());
+        }
+        if checksum {
+            return Err("设备不支持 sha256sum 或无权读取 APK，无法核对版本".into());
+        }
+        // pm path can exit 1 with no output for a missing package. Confirm with
+        // an exact lookup before suggesting an install.
+        let list = run(&["shell","pm","list","packages","--user","current",pkg])?;
+        Err(package_error(pkg, list.status.success(), &String::from_utf8_lossy(&list.stdout)).to_owned())
     };
-    let paths=query(&["pm","path",pkg])?;
+    let lookup = ["pm","path","--user","current",pkg];
+    let paths=query(&lookup)?;
     let path=paths.lines().filter_map(|l|l.trim().strip_prefix("package:"))
         .find(|p|p.starts_with("/data/app/")&&p.ends_with("/base.apk")&&!p.contains("..")&&
             p.bytes().all(|c|c.is_ascii_alphanumeric()||b"/._-~=+".contains(&c))).ok_or("无法核对已安装的 APK")?;
     let result=query(&["sha256sum",path])?;
     let digest=result.split_whitespace().next().filter(|s|s.len()==64&&s.bytes().all(|c|c.is_ascii_hexdigit())).ok_or("设备无法读取 APK 摘要")?;
-    if paths!=query(&["pm","path",pkg])?{return Err("核对期间安装版本变化".into());}
+    if paths!=query(&lookup)?{return Err("核对期间安装版本变化".into());}
     Ok(serde_json::json!({"package":pkg,"sha256":digest,"artifact":crate::workshop::match_apk(pkg,digest)}))
 }
 
+/// 把应用画像整理成一段给模型读的文本。
 pub fn app_info(adb: &str, serial: &str, pkg: &str) -> Result<String, String> {
     let pkg = pkg.trim();
     if pkg.is_empty() {
@@ -2057,6 +2090,16 @@ pub fn emu_ctl(adb: &str, serial: &str, cmd: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_package_needs_a_successful_exact_lookup() {
+        for list in ["", "package:a.b.extra\n"] {
+            assert!(package_error("a.b",true,list).contains("未安装"));
+        }
+        assert!(package_error("a.b",true,"package:a.b\r\n").contains("已安装"));
+        assert!(package_error("a.b",false,"").contains("未就绪"));
+        assert!(package_error("a.b",true,"Error: unavailable").contains("未就绪"));
+    }
 
     #[test]
     fn 翻译层不能当作原生支持() {

@@ -1010,7 +1010,7 @@ pub fn decide(table: &[MethodDef], grants: &Grants, method: &str) -> Decision {
             let msg = if cap == "net.egress" {
                 format!("网络未授权：{method} 需要 net.egress。到插件详情页打开「网络」开关再试。")
             } else {
-                format!("{method} 需要 {cap}，这个插件没有申请，或用户没有批准")
+                format!("{method} 需要 {cap}，插件未声明或用户未授权。请检查插件权限，重新加载工具不会授予权限。")
             };
             Decision::Deny(RpcErr::new("forbidden", msg))
         }

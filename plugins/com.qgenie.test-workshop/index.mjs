@@ -226,7 +226,7 @@ export default definePlugin(ctx=>{
     const d=await target(a.device);
     const live=await identity(d,pkg);
     if(live){
-      requireThat(!build||build===live.build,'设备上的 APK 与指定构建不符，请先核对安装版本');
+      requireThat(!build||build===live.build,'已安装的 APK 与指定构建不符，请核对实例并安装指定版本后再建档，或改选当前安装的构建');
       build=live.build;
     }
     const r={id:'T-'+randomUUID().replaceAll('-','').slice(0,12),...d,
@@ -391,7 +391,13 @@ export default definePlugin(ctx=>{
     const data=detail(r,a.offset,a.ids);
     if(a.format){
       try{ extra.exported=await publish(ctx,r,diff,a.format); }
-      catch(e){ if(!a.finish)throw e;extra.exportError=e.message; }
+      catch(e){ if(!a.finish&&!r.finished)throw e;extra.exportError=e.message; }
+    }
+    if(a.finish||r.finished){
+      extra.downloadable=true;
+      extra.exported??=false;
+      extra.message=extra.exported?'报告可从成果卡下载，已另存到授权目录。':
+        extra.exportError?'另存失败，仍可从成果卡直接下载报告。':'报告已就绪，可从成果卡直接下载，无需另存文件。';
     }
     if(!a.finish)return {...data,...extra};
     const c=counts(r);
@@ -400,7 +406,8 @@ export default definePlugin(ctx=>{
     r.finished=true;
     await save(r);
     allow.delete(r.id);
-    return {run:r.id,package:r.package,build:r.build,sha256:r.digest,finished:true,partial:!!r.partial_reason,counts:c,...extra,artifacts:[{id:r.id,kind:'report',action:'settings',status:'ready',
+    return {run:r.id,package:r.package,build:r.build,sha256:r.digest,finished:true,
+      partial:!!r.partial_reason,counts:c,...extra,artifacts:[{id:r.id,kind:'report',action:'settings',status:'ready',
       label:(r.app+' · 测试报告').slice(0,64),summary,verification:c.failed?'failed':c.total&&c.passed===c.total&&!check.issues.pending.length?'passed':'pending'}]};
   }
   for(const [name,run] of Object.entries({test_open:open,test_record:record,test_report:report}))

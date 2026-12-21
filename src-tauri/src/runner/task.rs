@@ -11,7 +11,7 @@ pub(super) fn plan_spec() -> Value {
             "inherit":{"type":"boolean"},
             "steps":{"type":"array","minItems":1,"maxItems":12,"items":{
                 "type":"object","properties":{
-                    "title":{"type":"string","maxLength":96},
+                    "title":{"type":"string","minLength":1,"maxLength":96},
                     "status":{"type":"string","enum":["pending","in_progress","completed"]}
                 },"required":["title","status"],"additionalProperties":false
             }},
@@ -58,7 +58,7 @@ const GROUPS: &[(&str, &[&str])] = &[
     ),
     ("transfer", &["device_fs", "inspect_apk", "install_apk"]),
 ];
-fn group_of(tool: &str) -> Option<&'static str> {
+pub(super) fn group_of(tool: &str) -> Option<&'static str> {
     GROUPS
         .iter()
         .find(|(_, set)| set.contains(&tool))
@@ -141,7 +141,7 @@ impl Task {
         for key in requested {
             let k = key.as_str().unwrap_or("");
             if let Some((group, _)) = GROUPS.iter().find(|(g, ns)| {
-                (*g == k || ns.contains(&k)) && ns.iter().any(|n| known.contains(n))
+                (*g == k && ns.iter().any(|n| known.contains(n))) || (ns.contains(&k) && known.contains(&k))
             }) {
                 keys.push((*group).to_owned());
                 continue;
