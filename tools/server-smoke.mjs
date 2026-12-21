@@ -49,13 +49,14 @@ try {
   const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
   const info=(await (await rpc('env_info',headers)).json()).data;
   assert.equal(info.webMode,true);
+  assert.equal(info.apkBuild,false);
   assert.deepEqual(info.redroidSlots,[]);
   if(info.instanceEngine==='redroid')assert.equal(info.instanceManagement,false);
   assert.equal((await (await rpc('redroid_status',headers)).json()).ok,false);
   assert.equal((await fetch(url+'/plugins/example/a.png')).status,401);
   const status=(await (await rpc('webui_status',headers)).json()).data;
   assert.ok(status.running && !status.token && !status.ctl_port && !status.mcp_enabled);
-  for(const cmd of ['webui_config_set','quit_app','pick_folder','adb_shell'])
+  for(const cmd of ['webui_config_set','quit_app','pick_folder','adb_shell','developer_plan','android_install','workshop_export'])
     assert.equal((await (await rpc(cmd,headers)).json()).ok,false);
   assert.equal((await rpc('ctl_status',headers)).status,403);
   assert.ok(!existsSync(join(dir,'data','webview')));

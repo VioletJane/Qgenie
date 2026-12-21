@@ -30,7 +30,22 @@ ssh -N -L 8765:127.0.0.1:8765 user@server
 - 目录按 --home、QGENIE_HOME、XDG_DATA_HOME/qgenie、HOME/.local/share/qgenie 顺序选择。请使用独立的绝对路径，切勿与运行中的桌面程序共用目录。
 - 只提供 WebUI。监听范围及令牌由服务启动配置控制。桌面文件选择器、外部控制通道和入站 MCP 服务不开放。保留主 Agent 的工具及审批机制。
 - 使用设备前需自行准备 Linux 版 ADB，默认路径为服务数据目录下的 runtime/android/platform-tools/adb。该路径缺少 adb 时，Linux 服务端会查找 PATH 中的 adb。网络工具使用内置 HTTP 与系统 CA 证书，插件运行时需 Node.js。独立安装的插件放在服务数据目录的 plugins 下。
-- 本包附带 ReDroid 管理脚本，不内置 Android 镜像、Docker、ADB、Helper APK、Node 或 Linux APK 工具链。已在 Ubuntu x86-64 上验证 WebUI、ADB、截图、scrcpy 视频流和 Node 插件调用。Linux APK 构建另行适配。
+- 本包附带 ReDroid 管理脚本，不内置 Android 镜像、Docker、ADB、Helper APK、Node 或 Linux APK 工具链。已在 Ubuntu x86-64 上验证 WebUI、ADB、截图、scrcpy 视频流和 Node 插件调用。应用构建按下文单独启用。
+
+### 可选的应用工坊
+
+仅支持 Linux x86-64 独立服务。管理员先准备 OpenJDK 17 JDK 和系统 CA 证书。用服务账户在同一数据目录执行维护（先退出占用该目录的服务）。准备命令会联网下载缺失的组件和 Maven 依赖，不会启动 WebUI。
+
+```bash
+export QGENIE_HOME=/var/lib/qgenie
+/opt/qgenie/qgenie-server --apk-kit plan
+# 阅读并同意输出中的组件和许可后，使用本次计划的 ticket
+/opt/qgenie/qgenie-server --apk-kit '替换成计划中的 ticket'
+```
+
+环境自检成功后，在服务环境中设置 `QGENIE_APK_BUILD=1` 再启动，启用应用工坊插件。在绑定设备的主 Agent 中输入 `/apk --compose 做一个计数器，仅生成`。每次任务使用工坊均需确认，源码可能发送给当前模型。只向可信用户开放此能力，同一服务的使用者共享工程和构建资源。关闭环境开关并重启即可撤销服务端入口，工程和密钥保留。网页不提供桌面工程管理、导出或系统工具链安装命令。
+
+低内存服务器优先使用单个 Gradle 工作线程，按可用内存限制堆大小。可用内存不足 1152 MiB 时拒绝新编译。该数值是启动检查，不能保证编译期间不会发生内存不足。
 - Ctrl+C 或 SIGTERM 会结束服务并清理流、插件和子进程，不主动关闭已运行的模拟器。--stop-on-eof 用于自动化测试。
 
 ## 本机验证

@@ -18,6 +18,7 @@ pub(super) struct Registry {
     pub specs: Value,
     entries: HashMap<String, Entry>,
     mounts: HashMap<String, Owner>,
+    project_only: bool,
     generation: u64,
 }
 
@@ -49,6 +50,7 @@ impl Registry {
         let mut reg = Self {
             entries,
             mounts: HashMap::new(),
+            project_only: false,
             specs,
             generation: crate::plugin::tool_generation(),
         };
@@ -101,7 +103,8 @@ impl Registry {
     pub fn mounted_file(&self, name:&str) -> bool {
         !self.mounts.is_empty() && file_tool(name)
     }
-    pub fn expose_files(&self, list: &mut Vec<Value>) {
+    pub fn expose_files(&mut self, list: &mut Vec<Value>, project_only: bool) {
+        self.project_only = project_only;
         if self.mounts.is_empty() {return;}
         let mut roots = self.mounts.keys().cloned().collect::<Vec<_>>();
         roots.sort();
@@ -111,7 +114,11 @@ impl Registry {
             list.retain(|s| s["function"]["name"] != name);
             let mut spec = spec.clone();
             let params = &mut spec["function"]["parameters"];
-            params["properties"]["path"]["description"] = json!(format!("普通工作区相对路径，或扩展路径 {}/…",roots.join(", ")));
+            params["properties"]["path"]["description"] = if project_only && name != "read" {
+                json!(format!("仅限扩展路径 {}/…", roots.join(", ")))
+            } else {
+                json!(format!("普通工作区相对路径，或扩展路径 {}/…",roots.join(", ")))
+            };
             if matches!(name,"read"|"edit_file") {
                 params["properties"]["symbol"] = json!({"type":"string","description":"仅挂载工程内的符号"});
             }
@@ -210,6 +217,9 @@ impl Registry {
         if matches!(entry.owner, Owner::Core) {
             if file_tool(&call.name) {
                 if let Some(owner) = self.route(&call.name,&call.args)? { return Ok(owner); }
+                if self.project_only && call.name != "read" {
+                    return Err("网页工程操作需指定已挂载的工程路径".into());
+                }
             }
             validate_core(&call.name, &call.args)?;
         }

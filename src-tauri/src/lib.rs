@@ -6513,6 +6513,7 @@ pub(crate) fn dispatch_web_rpc(
             if let Some(obj) = v.as_object_mut() {
                 obj.insert("webMode".into(), serde_json::json!(true));
                 obj.insert("hostPlatform".into(), serde_json::json!(std::env::consts::OS));
+                obj.insert("apkBuild".into(), serde_json::json!(providers::server_builds()));
                 obj.insert("hostArch".into(), serde_json::json!(std::env::consts::ARCH));
                 #[cfg(all(feature="server",not(feature="desktop")))]
                 obj.insert("redroidSlots".into(), serde_json::json!(service::configured()?));
@@ -6822,9 +6823,6 @@ pub(crate) fn dispatch_web_rpc(
             arg_opt(&args, "providerId", "provider_id"),
         )),
         "agent_run" => {
-            if providers::shortcut(&arg_req::<String>(&args, "goal", "")?).is_some() {
-                return Err("请在桌面端使用此扩展".into());
-            }
             to_val(run_async(agent_run(
                 app.clone(),
                 st,

@@ -226,7 +226,7 @@ fn parse_for(xml: &str, folder: &str, development: bool) -> Result<Vec<Item>, St
         });
     }
     if out.is_empty() {
-        return Err("未找到兼容 Windows x64 的稳定版组件".into());
+        return Err("未找到兼容当前系统的稳定版组件".into());
     }
     Ok(out)
 }
@@ -688,13 +688,14 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
     #[test]
-    fn stable_windows_plan() {
+    fn stable_host_plan() {
         let xml = r#"<repository><license id="sdk">terms</license><remotePackage path="emulator"><revision><major>37</major></revision><channelRef ref="channel-0"/><uses-license ref="sdk"/><archives><archive><host-os>linux</host-os><complete><size>5</size><url>linux.zip</url><checksum>0000000000000000000000000000000000000000</checksum></complete></archive><archive><host-os>windows</host-os><complete><size>4</size><url>win.zip</url><checksum>0000000000000000000000000000000000000000</checksum></complete></archive></archives></remotePackage></repository>"#;
         let items = parse(xml, "").unwrap();
-        assert_eq!(items[0].package.url, format!("{BASE}win.zip"));
+        let archive = if cfg!(windows) { "win.zip" } else { "linux.zip" };
+        assert_eq!(items[0].package.url, format!("{BASE}{archive}"));
         assert_eq!(items[0].license, "terms");
         assert!(parse(&xml.replace("channel-0", "channel-2"), "").is_err());
-        assert!(parse(&xml.replace("win.zip", "../win.zip"), "").is_err());
+        assert!(parse(&xml.replace(archive, "../bad.zip"), "").is_err());
         let temp = std::env::temp_dir().join(crate::store::new_turn_id());
         let sdk = SdkPaths {
             root: temp.display().to_string(),
@@ -743,7 +744,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(dev.len(), 2);
                 assert_eq!(items.len(), 2);
-                assert!(items.iter().all(|i| i.package.url.contains("win")))
+                assert!(items.iter().all(|i| i.package.url.contains(if cfg!(windows) { "win" } else { "linux" })))
             } else {
                 assert!(items.iter().any(|i| i.api == 36));
             }

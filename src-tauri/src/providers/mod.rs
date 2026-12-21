@@ -10,6 +10,7 @@ use std::sync::{atomic::AtomicBool, Arc};
 pub(crate) struct Definition {
     pub id: &'static str,
     pub mount: Option<&'static str>,
+    pub server: bool,
     pub shortcut: &'static str,
     pub manifest: &'static str,
     pub guide: &'static str,
@@ -37,8 +38,13 @@ pub(crate) fn fixtures() -> Vec<&'static Definition> {
     FIXTURES.iter().collect()
 }
 
+pub(crate) fn server_builds() -> bool {
+    cfg!(all(target_os="linux", target_arch="x86_64", feature="server", not(feature="desktop")))
+        && std::env::var("QGENIE_APK_BUILD").as_deref() == Ok("1")
+}
+
 pub(crate) fn enabled(desktop: bool) -> Vec<&'static Definition> {
-    ALL.iter().filter(|p| desktop && (p.enabled)()).collect()
+    ALL.iter().filter(|p| (desktop || (p.server && server_builds())) && (p.enabled)()).collect()
 }
 pub(crate) fn shortcut(goal: &str) -> Option<&'static Definition> {
     let word = goal.split_whitespace().next()?;

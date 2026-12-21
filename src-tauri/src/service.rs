@@ -4,7 +4,8 @@ use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool,Ordering}}};
 
 const HELP: &str = "qgenie-server [--home ABSOLUTE_PATH] [--port 1024..65535] [--lan] [--stop-on-eof]
 Defaults to loopback. Use QGENIE_WEB_TOKEN (at least 24 characters) for --lan.
-Without a token, local mode generates one in data/config/webui.json.";
+Without a token, local mode generates one in data/config/webui.json.
+Linux x86_64 only: --apk-kit plan or --apk-kit TICKET (accept listed licenses, install and verify).";
 
 #[derive(Default)]
 struct Options {
@@ -12,6 +13,7 @@ struct Options {
     port: Option<u16>,
     lan: bool,
     eof: bool,
+    kit: Option<String>,
 }
 
 fn parse(args: impl IntoIterator<Item=String>) -> Result<Options,String> {
@@ -19,6 +21,8 @@ fn parse(args: impl IntoIterator<Item=String>) -> Result<Options,String> {
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            "--apk-kit" if cfg!(all(target_os="linux",target_arch="x86_64")) =>
+                opts.kit = Some(it.next().ok_or(HELP)?),
             "--lan" => opts.lan = true,
             "--stop-on-eof" => opts.eof = true,
             "--port" => opts.port = Some(it.next().and_then(|s|s.parse().ok())
@@ -94,6 +98,9 @@ pub fn server(token: Option<String>) -> Result<(),String> {
         if unsafe { libc::flock(_lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err("该数据目录已由其他服务使用".into());
         }
+    }
+    if let Some(ticket) = &opts.kit {
+        return crate::downloads::prepare_kit(ticket, &STOP);
     }
     let mut cfg = config(webui::load_config(), &opts, token)?;
     if cfg.token.is_empty() {
@@ -214,6 +221,10 @@ fn redroid_endpoints_are_bounded_and_opt_in() {
 
 #[test]
 fn server_scope_is_explicit() {
+    if cfg!(all(target_os="linux",target_arch="x86_64")) {
+        assert!(parse(["--apk-kit".into()]).is_err());
+        assert_eq!(parse(["--apk-kit".into(),"plan".into()]).unwrap().kit.as_deref(),Some("plan"));
+    }
     let mut cfg = webui::WebUiConfig::default();
     cfg.bind_mode = "lan".into();
     cfg.mcp_enabled = true;

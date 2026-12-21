@@ -20,6 +20,7 @@ pub(super) fn private_entry(name: &str) -> bool {
 pub(super) const PROVIDER: Definition = Definition {
     id: WORKSHOP,
     mount: Some("android"),
+    server: true,
     shortcut: "/apk",
     manifest: include_str!("../../templates/examples/workshop/manifest.json"),
     guide: include_str!("../../templates/examples/workshop/SKILL.md"),
@@ -46,8 +47,11 @@ pub(crate) fn validate_request(
     if !explicit && base.is_none() && image.is_none() {
         return Ok(());
     }
-    if !desktop || !(PROVIDER.enabled)() {
-        return Err("请先在桌面端启用应用工坊".into());
+    if !desktop && (!super::server_builds() || base.is_some() || image.is_some()) {
+        return Err("此服务未开放该工程操作".into());
+    }
+    if !(PROVIDER.enabled)() {
+        return Err("请先启用应用工坊".into());
     }
     if let Some(image) = image {
         if image.len() > 2_500_000
@@ -235,7 +239,13 @@ impl Workshop {
                 .filter(|w| w.plugin == crate::plugin::WORKSHOP)
                 .map(|w| w.id.clone())
         };
-        crate::runner::authorize_host(rt,dev,settings,goal,cancel,"使用应用工坊","本次任务可读取本机应用工程、打包工作区资源、修改草稿和编译，源码可能发送给当前模型。安装按设备权限另行处理。")?;
+        if settings.desktop {
+            crate::runner::authorize_host(rt,dev,settings,goal,cancel,"使用应用工坊","本次任务可读取本机应用工程、打包工作区资源、修改草稿和编译，源码可能发送给当前模型。安装按设备权限另行处理。")?;
+        } else {
+            crate::runner::confirm_operation(rt, 0, "device_mutate",
+                "允许本次任务读取服务器应用工程、修改草稿和编译？源码可能发送给当前模型。".into(),
+                "使用应用工坊".into(), settings.step_timeout_secs, cancel, false)?;
+        }
         let mut w = Self {
             grant: super::Grant::get(WORKSHOP),
             tree: None,

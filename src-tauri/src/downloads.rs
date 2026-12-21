@@ -103,6 +103,30 @@ pub fn component_start(mut package: Package) -> Result<(), String> {
     })
 }
 
+// Local administrator only. Reuse the desktop plan, license ticket and installer.
+#[cfg(all(feature="server",not(feature="desktop")))]
+pub(crate) fn prepare_kit(ticket: &str, stop: &std::sync::atomic::AtomicBool) -> Result<(),String> {
+    let plan = crate::bridge::async_runtime::block_on(android::developer::developer_plan())?;
+    if ticket == "plan" {
+        println!("{}", serde_json::to_string_pretty(&plan).map_err(|e| e.to_string())?);
+        return Ok(());
+    }
+    if plan["ticket"] != ticket { return Err("组件或许可已变化，请重新执行 --apk-kit plan".into()); }
+    let app = crate::bridge::AppHandle(std::sync::Arc::new(crate::init_state()));
+    android::android_install(app, "developer".into(), ticket.into())?;
+    let mut last = String::new();
+    while let Some(job) = component_status() {
+        if !job.busy {
+            return if job.output.is_some() { Ok(()) } else { Err(format!("{} {}",job.phase,job.message)) };
+        }
+        let label = format!("{} {}", job.component.unwrap_or_default(), job.phase);
+        if label != last { eprintln!("{label}"); last = label; }
+        if stop.load(Ordering::Relaxed) { let _ = component_stop(true); }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Err("开发环境任务已丢失".into())
+}
+
 fn start(
     target: Option<String>,
     work: impl FnOnce(&Progress) -> Result<PathBuf, String> + Send + 'static,

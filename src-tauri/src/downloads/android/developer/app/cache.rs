@@ -27,6 +27,10 @@ impl Workspace {
         #[cfg(windows)]
         std::os::windows::fs::OpenOptionsExt::share_mode(&mut opts,0);
         let file=opts.open(parent.join("build.lock")).map_err(|_|"无法独占构建目录，请检查权限或其他窗口")?;
+        #[cfg(unix)]
+        if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err("构建目录正被使用，请稍后重试".into());
+        }
         let path=parent.join(package);
         folder(&path)?;
         let marker=path.join(".qgenie-cache");
@@ -94,6 +98,18 @@ impl Workspace {
     }
     pub fn complete(&self){let _=fs::write(self.path.join(".qgenie-cache"),"v1");}
 }
+#[cfg(all(test, unix))]
+#[test]
+fn build_lock_excludes_sibling_projects_until_drop() {
+    let root = std::env::temp_dir().join(crate::store::new_turn_id());
+    let work = Workspace::open(&root, "dev.qgenie.aaa").unwrap();
+    assert!(Workspace::open(&root, "dev.qgenie.abb").is_err());
+    work.complete();
+    drop(work);
+    assert!(Workspace::open(&root, "dev.qgenie.aaa").unwrap().reused);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(all(test, windows))]
 #[test]
 fn locked_input_is_recoverable_and_sqlite_does_not_break_incremental_builds() {

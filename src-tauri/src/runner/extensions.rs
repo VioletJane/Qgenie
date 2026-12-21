@@ -94,6 +94,7 @@ pub(super) struct Catalog {
     groups: Vec<Group>,
     active: BTreeSet<String>,
     pub workspace: Option<Workspace>,
+    remote: bool,
     providers: Vec<&'static Definition>,
     grants: BTreeMap<String, providers::Grant>,
     tasks: BTreeMap<&'static str, Box<dyn NativeTask>>,
@@ -107,6 +108,7 @@ impl Catalog {
         explicit: Option<&str>,
     ) -> Self {
         let mut catalog = Self {
+            remote: !desktop,
             generation: plugin::tool_generation(),
             ..Default::default()
         };
@@ -127,24 +129,23 @@ impl Catalog {
                 tools: m.tools.into_iter().map(|t| t.name).collect(),
             })
         }
-        if desktop {
-            for &p in providers {
-                let m: plugin::Manifest =
-                    serde_json::from_str(p.manifest).expect("bundled manifest");
-                let a = m.agent.expect("native agent declaration");
-                catalog.groups.push(Group {
-                    id: p.id.into(),
-                    description: a.description,
-                    skills: a.skills,
-                    context: a.context,
-                    tools: task::names(&(p.tools)())
-                        .into_iter()
-                        .map(str::to_string)
-                        .collect(),
-                });
-                catalog.grants.insert(p.id.into(), providers::Grant::get(p.id));
-                catalog.providers.push(p);
-            }
+        for &p in providers {
+            if !desktop && !p.server { continue; }
+            let m: plugin::Manifest =
+                serde_json::from_str(p.manifest).expect("bundled manifest");
+            let a = m.agent.expect("native agent declaration");
+            catalog.groups.push(Group {
+                id: p.id.into(),
+                description: a.description,
+                skills: a.skills,
+                context: a.context,
+                tools: task::names(&(p.tools)())
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+            });
+            catalog.grants.insert(p.id.into(), providers::Grant::get(p.id));
+            catalog.providers.push(p);
         }
         if desktop && explicit.is_none() {
             catalog.workspace = rt
@@ -401,6 +402,16 @@ impl Catalog {
         }
         (lines.join("\n"), sources, guides)
     }
+    fn scoped_specs(&self, registry: &Registry) -> Value {
+        let mut all = registry.specs.clone();
+        if self.remote {
+            all.as_array_mut().unwrap().retain(|spec| !matches!(
+                spec["function"]["name"].as_str(),
+                Some("run" | "unpack" | "write_file" | "edit_file" | "list_files" | "search_files")
+            ));
+        }
+        all
+    }
     pub fn available(&self, task: &task::Task, registry: &mut Registry) -> Value {
         for p in &self.providers {
             if !self.active.contains(p.id) {
@@ -412,7 +423,7 @@ impl Catalog {
                 registry.add(spec.clone(), (p.execution)(name), Owner::Native(p.id));
             }
         }
-        let mut all = registry.specs.clone();
+        let mut all = self.scoped_specs(registry);
         all.as_array_mut().unwrap().retain(|spec| {
             let name = spec["function"]["name"].as_str().unwrap_or_default();
             !registry.mounted_file(name) && registry.group(name).is_none_or(|id| self.valid(id))
@@ -451,7 +462,7 @@ impl Catalog {
                 index.join("\n")
             ));
         }
-        registry.expose_files(list);
+        registry.expose_files(list, self.remote);
         list.extend(active);
         available
     }
@@ -512,7 +523,7 @@ impl Catalog {
         let mut notes=Vec::new();
         if !groups.is_empty() {notes.push(self.activate(&groups)?);}
         if !rest.is_empty() {
-            match task.load(&json!({"names":rest}), &registry.specs) {
+            match task.load(&json!({"names":rest}), &self.scoped_specs(registry)) {
                 Ok(note)=>notes.push(note),
                 Err(e) if notes.is_empty()=>return Err(format!("{e}{}",self.hint())),
                 Err(e)=>notes.push(format!("其余工具组未加载：{e}")),
@@ -586,6 +597,23 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn remote_mount_does_not_unlock_workspace() {
+        let rt = Runtime::new();
+        let mut catalog = Catalog::new(&rt, false, &[], None);
+        let mut task = task::Task::default();
+        let mut reg = Registry::new(false);
+        assert!(catalog.load(&mut task, &json!({"names":["workspace"]}), &reg).is_err());
+        reg.mount("example", "test");
+        let tools = catalog.available(&task, &mut reg);
+        let write = |path: &str| {
+            let call = ToolCall {name:"write_file".into(),id:"op".into(),args:json!({"path":path,"content":"x"})};
+            reg.resolve(&call, &tools)
+        };
+        assert!(write("local.txt").is_err());
+        assert!(matches!(write("@example/local.txt"),Ok(Owner::Native("test"))));
+    }
+
     #[test]
     fn host_boundaries_are_business_neutral() {
         for source in [
@@ -689,6 +717,7 @@ mod provider_tests {
     static DEMO: Definition = Definition {
         id: "org.example.demo",
         mount: Some("demo"),
+        server: false,
         shortcut: "/demo",
         enabled: || ENABLED.load(Ordering::Relaxed),
         manifest: r#"{"manifest_version":2,"id":"org.example.demo","name":"Demo","version":"1","agent":{"description":"demo","context":true,"skills":["guide.md"]}}"#,

@@ -4,6 +4,9 @@ use std::sync::atomic::AtomicBool;
 
 pub(crate) fn ready() -> Result<(), String> {
     if developer_status()["ready"] != true {
+        if !cfg!(feature="desktop") {
+            return Err("请管理员先在服务器用 --apk-kit 准备开发环境并通过自检".into());
+        }
         return Err("请先在「扩展 → 应用工坊 → APK 开发环境」准备环境并通过自检".into());
     }
     Ok(())

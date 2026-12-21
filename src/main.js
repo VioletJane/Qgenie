@@ -10419,8 +10419,11 @@ function onHistoryToggle(e) {
 /** 运行中：发送键换成打断键；结束：换回来。两处必须一起切，否则会出现
     「已经在跑还能再发一条」或者「跑完了没有发送键」这种卡死观感。 */
 const WORKSHOP_ID='com.qgenie.workshop';
+function canBuildApk(){
+  return (IS_WEB_MODE ? ENV_INFO?.apkBuild === true : true) && !!PLUG_DATA?.items?.some(p=>p.id===WORKSHOP_ID && p.enabled && !p.error);
+}
 function workshopEnabled(){
-  return !IS_WEB_MODE && !!PLUG_DATA?.items?.some(p=>p.id===WORKSHOP_ID && p.enabled && !p.error);
+  return !IS_WEB_MODE && canBuildApk();
 }
 function hasSettings(p){
   return p.id===WORKSHOP_ID?!IS_WEB_MODE:!!p.settings_entry;
@@ -10969,7 +10972,7 @@ $('btnSend').addEventListener('click', sendAgentCmd);
    除 /apk 外，指令均在本地执行。 */
 
 const SLASH_CMDS = [
-  ...(!IS_WEB_MODE ? [{cmd:'/apk', args:'[需求]', desc:'生成应用并按权限安装，添加「仅生成」可跳过安装'}] : []),
+  {cmd:'/apk', args:'[需求]', desc:'生成应用并按权限安装，添加「仅生成」可跳过安装'},
   { cmd: '/device',   args: '',        desc: '这台设备的型号/系统/分辨率/电量' },
   { cmd: '/activity', args: '',        desc: '当前前台的页面（排查卡在哪）' },
   { cmd: '/logs',     args: '[行数]',  desc: '看前台应用日志（默认 40 行）' },
@@ -11058,7 +11061,7 @@ let slashShown = [];
 
 function slashMatch(typed) {
   const q = typed.toLowerCase();
-  return SLASH_CMDS.filter(c=>c.cmd.startsWith(q)&&(c.cmd!='/apk'||workshopEnabled()));
+  return SLASH_CMDS.filter(c=>c.cmd.startsWith(q)&&(c.cmd!='/apk'||canBuildApk()));
 }
 
 function renderSlashPalette() {
@@ -11140,8 +11143,8 @@ async function sendAgentCmd() {
   if (chatIme.active()) return;
   const typed = agentInp.value.trim();
   const apk = /^\/apk(?:\s|$)/i.test(typed);
-  if (apk && IS_WEB_MODE) return flashInputHint('请在桌面端生成 APK');
-  if(apk&&!workshopEnabled())return flashInputHint('请先启用应用工坊插件');
+  if (apk && IS_WEB_MODE && !ENV_INFO?.apkBuild) return flashInputHint('此服务未开放应用构建');
+  if(apk&&!canBuildApk())return flashInputHint('请先启用应用工坊插件');
   if (apk && typed.length === 4) return flashInputHint('例如 /apk 做一个番茄钟');
   if (apk && activeDraft.files.length) return flashInputHint('生成 APK 仅支持文字需求，请先移除附件');
   if (!apk && typed.startsWith('/')) {

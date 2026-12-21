@@ -3,6 +3,7 @@ use super::*;
 use std::process::{Command, Stdio};
 pub(crate) mod catalog;
 use catalog::KIT;
+mod budget;
 const TOOLS: [&str;4] = ["jdk","gradle","platform","build-tools"];
 fn launcher() -> String { format!("gradle/lib/gradle-launcher-{}.jar", KIT.gradle) }
 static PLAN: Mutex<Option<Vec<Item>>> = Mutex::new(None);
@@ -378,6 +379,7 @@ impl Build<'_> {
         self.assemble(offline,"assembleDebug")
     }
     fn assemble(&self,offline:bool,target:&str)->Result<bool,String>{
+        let (heap, workers, idle) = budget::limits()?;
         let mut cmd = java(self.work);
         if self.work.starts_with(root().join("projects")) {
             // The daemon retains its original temp path across builds and projects.
@@ -414,9 +416,9 @@ impl Build<'_> {
             .args([
                 "org.gradle.launcher.GradleMain",
                 if self.work.starts_with(root().join("projects")) {"--daemon"} else {"--no-daemon"},
-                "-Dorg.gradle.daemon.idletimeout=120000",
+                &format!("-Dorg.gradle.daemon.idletimeout={idle}"),
                 "-Pkotlin.incremental=true",
-                "--max-workers=2",
+                &format!("--max-workers={workers}"),
                 "--console=plain",
                 "-Pkotlin.compiler.execution.strategy=in-process",
                 "-Pandroid.builder.sdkDownload=false",
@@ -425,7 +427,7 @@ impl Build<'_> {
         cmd.arg(format!("-Dorg.gradle.java.home={}", selected_jdk().display()))
             .arg(format!("-Duser.home={}", root().display()))
             .arg(format!(
-                "-Dorg.gradle.jvmargs=-Xmx1536m -Dfile.encoding=UTF-8 \"-Duser.home={}\"",
+                "-Dorg.gradle.jvmargs=-Xmx{heap}m -Dfile.encoding=UTF-8 \"-Duser.home={}\"",
                 root().display()
             ));
         if offline {
