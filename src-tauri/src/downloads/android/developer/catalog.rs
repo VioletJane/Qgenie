@@ -8,13 +8,27 @@ macro_rules! bundled {
 
 #[derive(Deserialize)]
 pub(super) struct Archive {
+    #[serde(default)]
+    pub os: Option<String>,
     pub name: String, pub url: String, pub size: u64, pub sha256: String, pub mirror: Option<String>,
 }
 #[derive(Deserialize)]
 pub(crate) struct Kit {
     pub marker: String, pub api: u32, pub tools: String, pub java: u32, pub gradle: String,
     agp: String, kotlin: String, ksp: String, room: String,
+    #[serde(default)]
+    pub(super) system_jdk: BTreeMap<String, String>,
     pub(super) archives: BTreeMap<String, Archive>,
+}
+impl Kit {
+    pub(super) fn archive_for(&self, id: &str, os: &str) -> Option<&Archive> {
+        self.archives
+            .get(id)
+            .filter(|a| a.os.as_deref().is_none_or(|target| target == os))
+    }
+    pub(super) fn system_jdk_for(&self, os: &str) -> Option<&str> {
+        self.system_jdk.get(os).map(String::as_str)
+    }
 }
 pub(crate) static KIT: LazyLock<Kit> = LazyLock::new(||
     serde_json::from_str(bundled!("toolchain.json")).expect("bundled Android toolchain"));
@@ -159,6 +173,11 @@ fn declarations_are_data_only() {
         assert!(file.url.starts_with("https://") && file.size > 0);
         assert!(file.sha256.len()==64 && file.sha256.bytes().all(|b|b.is_ascii_hexdigit()));
     }
+    assert_eq!(KIT.system_jdk_for("linux"), Some("/usr/lib/jvm/java-17-openjdk-amd64"));
+    assert_eq!(KIT.system_jdk_for("windows"), None);
+    assert!(KIT.archive_for("jdk", "windows").is_some());
+    assert!(KIT.archive_for("jdk", "linux").is_none());
+    assert!(KIT.archive_for("gradle", "linux").is_some());
     for bad in ["g:a:1' bad","g:a:1.+","g:a:1-SNAPSHOT","file:///a"] {
         assert!(parse(&src.replace("androidx.core:core-ktx:1.13.1",bad)).is_err());
     }
