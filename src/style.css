@@ -5566,6 +5566,14 @@ html[data-theme="light"] .det-agent-tag.err{color:#DC2626;border-color:rgba(220,
 
 /* Standalone WebUI */
 #webOffline:not([hidden]){position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:9998;padding:8px 16px;border:1px solid var(--border);border-radius:22px;color:var(--text);background:var(--panel);cursor:pointer;box-shadow:0 4px 18px #0001}
+#rdImages{margin:0 0 14px}
+#rdImages .img-card{width:100%;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;text-align:left}
+#rdImages .img-head{justify-content:flex-start;flex-wrap:wrap}
+#rdNotice:not(:empty),#rdActions{margin-top:12px}
+#rdNotice{color:var(--warn);overflow-wrap:anywhere}
+#rdImages .s-sub,#rdEnv{overflow-wrap:anywhere}
+#rdPanel #rdDelete{color:var(--danger)}
+#rdConfig[hidden],#rdActions[hidden],#rdResources[hidden],#androidEntry[hidden],#rdPanel button[hidden]{display:none}
 #rdPanel{margin:auto;width:min(388px,94vw);padding:20px;border:1px solid var(--border);border-radius:16px;background:var(--panel);color:var(--text);font-size:13px}
 #rdPanel::backdrop{background:var(--scrim)}
 #rdPanel header,.rd-line{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}

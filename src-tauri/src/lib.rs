@@ -6,6 +6,10 @@ mod device_health;
 mod read_backoff;
 #[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
 mod container_usage;
+#[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
+mod redroid;
+#[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
+mod redroid_client;
 #[cfg(all(feature="server",not(feature="desktop")))]
 mod service;
 #[cfg(all(feature="server",not(feature="desktop")))]
@@ -6471,6 +6475,21 @@ pub(crate) fn dispatch_web_rpc(
     }
     let st = app.state::<AppState>();
     use crate::bridge::async_runtime::block_on as run_async;
+    #[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
+    match cmd {
+        "create_avd" | "update_avd" | "start_avd" | "delete_avd" =>
+            return Err("当前主机使用 ReDroid".into()),
+        "remote_bind" | "remote_unbind" if redroid_client::available() => {
+            let previous = args.get("oldName").or_else(|| args.get("old_name"))
+                .or_else(|| args.get("name")).and_then(|n| n.as_str()).and_then(|n| avd::find_remote(n.trim()));
+            let reserved = |addr: &str| (15555..=15562).any(|p| addr == format!("127.0.0.1:{p}"));
+            if previous.is_some_and(|r| redroid::slots().iter().any(|slot|r.addr == format!("127.0.0.1:{}",15554+slot))) ||
+                args["addr"].as_str().and_then(|a| avd::normalize_adb_addr(a).ok()).is_some_and(|a| reserved(&a)) {
+                return Err("请从 ReDroid 管理面板操作本机实例".into());
+            }
+        }
+        _ => {}
+    }
 
     match cmd {
         // ---- 桌面窗口专属命令（WebUI 模式优雅降级） ----
@@ -6497,6 +6516,11 @@ pub(crate) fn dispatch_web_rpc(
                 obj.insert("hostArch".into(), serde_json::json!(std::env::consts::ARCH));
                 #[cfg(all(feature="server",not(feature="desktop")))]
                 obj.insert("redroidSlots".into(), serde_json::json!(service::configured()?));
+                #[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
+                {
+                    obj.insert("instanceEngine".into(), serde_json::json!("redroid"));
+                    obj.insert("instanceManagement".into(),serde_json::json!(redroid_client::available()));
+                }
                 obj.insert("standalone".into(), serde_json::json!(!cfg!(feature="desktop")));
             }
             Ok(v)
@@ -6577,6 +6601,11 @@ pub(crate) fn dispatch_web_rpc(
         "remote_test" => to_val(run_async(remote_test(st, arg_req(&args, "addr", "")?))?),
         #[cfg(all(feature="server",not(feature="desktop")))]
         "redroid_status" => service::status(&arg_req::<String>(&args, "name", "")?),
+        #[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
+        "instance_manage" => {
+            let sdk = st.sdk.lock().unwrap().clone();
+            redroid::dispatch(sdk,args.clone())
+        }
         "remote_connect" => to_val(run_async(remote_connect(st, arg_req(&args, "name", "")?))?),
         "remote_disconnect" => {
             run_async(remote_disconnect(

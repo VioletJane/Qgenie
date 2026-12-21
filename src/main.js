@@ -4377,7 +4377,7 @@ function renderInstRow(list, a) {
   const btnOn = isPhy ? isCasting : isRun;
   const btnTitle = isPhy
     ? (isCasting ? '关闭投屏' : '开启投屏')
-    : (isRem ? (isRun ? '断开' : '连接') : (isRun ? '停止' : '启动'));
+    : (isRem && !(rdManaged() && managedSlot(a)) ? (isRun ? '断开' : '连接') : (isRun ? '停止' : '启动'));
 
   div.innerHTML =
     '<span class="st ' + (isStop ? 'boot' : stateCls) + '"></span>' +
@@ -4791,7 +4791,7 @@ $('stageAction').addEventListener('click', () => {
 
 function syncIdleHints() {
   const isRun = !!(selected && running[selected]);
-  const isRem = isRemoteInst(selected);
+  const isRem = isRemoteInst(selected) && !(rdManaged() && managedSlot(findInst(selected)));
   const isPhy = isPhysicalInst(selected);
   const action = $('stageAction');
   const title = document.querySelector('#placeholder .ph-title');
@@ -5461,6 +5461,7 @@ async function start(name, cold) {
   updateBootProgress();
   if (isRemoteInst(name)) {
     try {
+      if(rdManaged() && managedSlot(findInst(name)))await rdOperation(name,'start');
       const info = await invoke('remote_connect', { name });
       const idx = avds.findIndex((x) => x.name === name);
       if (idx >= 0 && info) avds[idx] = info;
@@ -5516,7 +5517,7 @@ async function start(name, cold) {
   }
 }
 
-async function stop(name) {
+async function stop(name,disconnectOnly=false) {
   const serial = running[name] || null;
   const isRem = isRemoteInst(name);
   const isPhy = isPhysicalInst(name);
@@ -5542,7 +5543,8 @@ async function stop(name) {
   // 关机请求确认后模拟器还要保存快照，避免在此期间重新认领。
   stopping[name] = Date.now() + (isRem ? 10000 : 30000);
   try {
-    if (isRem) await invoke('remote_disconnect', { name, serial });
+    if(isRem && !disconnectOnly && rdManaged() && managedSlot(findInst(name)))await rdOperation(name,'stop');
+    else if (isRem) await invoke('remote_disconnect', { name, serial });
     else await invoke('stop_avd', { name, serial });
   } catch (e) {
     delete stopping[name];
@@ -6492,6 +6494,151 @@ function setFootStatus(text, holdMs) {
 
 let ctxInst = null;
 
+// Capabilities belong to the server, including when opened on a different OS.
+const rdHost = () => IS_WEB_MODE && ENV_INFO?.instanceEngine === 'redroid';
+const rdManaged = () => rdHost() && ENV_INFO.instanceManagement;
+const rdCall = (action, args={}) => invoke('instance_manage', {action,...args});
+let rdDraft, rdBusy=false, rdView=0;
+
+async function rdList() {
+  if(!rdManaged()) throw Error('请在服务器启用实例管理组件');
+  const data=await rdCall('list');
+  ENV_INFO.redroidSlots=data.instances.map(i=>i.slot);
+  return data;
+}
+
+async function rdRun(action,args,report=setFootStatus) {
+  let task=await rdCall(action,args);
+  const id=task.id;
+  while(task.busy) {
+    report(task.message);
+    await new Promise(resolve=>setTimeout(resolve,700));
+    task=await rdCall('job');
+    if(task?.id!==id) throw Error('任务已切换，请刷新实例状态');
+  }
+  if(task.error) throw Error(task.error);
+}
+
+function rdBudget(data,mb) {
+  return data.available_mb!=null && data.available_mb<mb+384
+    ? '服务器可用内存仅 '+(data.available_mb/1024).toFixed(1)+' GB，同时运行可能导致卡顿。' : '';
+}
+
+async function rdImages(resources=false) {
+  const view=++rdView, box=$(resources?'rdCatalog':'rdImages'), msg=$(resources?'rdEnv':'rdNotice');
+  box.replaceChildren();
+  msg.textContent='正在检查镜像…';
+  try {
+    const data=await rdList();
+    if(view!==rdView)return;
+    if(!resources) {
+      rdDraft.data=data;
+      $('rdBudget').textContent=data.available_mb==null?'':'可用 '+(data.available_mb/1024).toFixed(1)+' GB';
+    }
+    msg.textContent=resources?'镜像分层共享，实例数据独立':rdDraft.row?'可调整 CPU 和内存，画面规格在创建时确定。':rdBudget(data,+$('rdRam').value);
+    for(const im of data.images) {
+      const count=data.instances.filter(i=>i.image===im.id).length;
+      const row=document.createElement('div');
+      row.className=resources?'s-row':'img-card active';
+      row.innerHTML='<div class="grow"><div class="img-head"><span class="t">'+esc(im.label)+'</span>'+
+        '<span class="img-st '+(im.installed?'ok':'miss')+'">'+(im.installed?'已安装':'未下载')+'</span></div>'+
+        '<div class="s-sub">ReDroid · x86_64'+(im.size?' · '+fmtBytes(im.size):'')+(count?' · '+count+' 个实例':'')+'</div></div>';
+      box.append(row);
+      if(im.installed && (!resources || count))continue;
+      const btn=document.createElement('button');
+      btn.className='s-btn';
+      btn.textContent=im.installed?'删除':'下载';
+      btn.disabled=!!data.job?.busy;
+      row.append(btn);
+      btn.onclick=async()=>{
+        if(im.installed&&!confirm('删除未使用的 '+im.label+' 镜像？'))return;
+        btn.disabled=true;
+        try{
+          await rdRun(im.installed?'remove_image':'pull',{image:im.id},s=>{if(view===rdView)msg.textContent=s;});
+          if(view===rdView)await rdImages(resources);
+        }catch(e){if(view===rdView)msg.textContent=String(e);}
+        finally{btn.disabled=false;}
+      };
+    }
+    if(data.job?.busy) {
+      msg.textContent=data.job.message;
+      setTimeout(()=>{if(view===rdView && box.offsetWidth)rdImages(resources);},2000);
+    }
+  } catch(e){if(view===rdView)msg.textContent=String(e);}
+}
+
+async function rdSave(launch) {
+  const draft=rdDraft;
+  if(!draft || rdBusy)return;
+  const name=$('inpName').value.trim(),data=draft.data;
+  const warn=s=>{if(rdDraft===draft)$('rdNotice').textContent=s;};
+  if(!name)return warn('请填写实例名称');
+  if(!data)return warn('请先检查镜像和管理服务');
+  const [width,height,dpi]=$('selModel').value.split(',').map(Number);
+  const spec={width,height,dpi,memory:+$('rdRam').value,cpu:+$('rdCpu').value,fps:+$('rdFps').value};
+  const old=draft.row;
+  const slot=old?.slot || Array.from({length:8},(_,i)=>i+1).find(n=>
+    !data.instances.some(i=>i.slot===n) && !data.reserved?.includes(n) &&
+    !avds.some(a=>a.addr==='127.0.0.1:'+(15554+n)));
+  if(!slot)return warn('没有空余实例编号，请检查保留的数据卷');
+  const image=data.images[0];
+  if(!old&&!image?.installed)return warn('请先下载系统镜像');
+  const risk=rdBudget(data,spec.memory);
+  if(!old && launch && risk && !confirm(risk+' 仍然启动？'))return;
+  rdBusy=true;
+  $('btnCreate').disabled=$('btnCreateOnly').disabled=true;
+  try {
+    const args=old?{slot,name,id:old.id,spec}:{slot,name,image:image.id,spec,launch,
+      helper:$('swCfgHelper').getAttribute('aria-checked')==='true',
+      first_boot:{...cfgFbDraft,language:$('selCfgFbLang').value,timezone:$('selCfgFbTz').value}};
+    await rdRun(old?'update':'create',args,warn);
+    if(rdDraft===draft){
+      closeConfig();
+      if(!old && launch){await rdList();await refresh();await select(name);}
+    }
+  }catch(e){warn(String(e));setFootStatus(String(e),6000);}
+  finally{
+    rdBusy=false;
+    $('btnCreate').disabled=$('btnCreateOnly').disabled=false;
+    await rdList().catch(()=>{});
+    lastSig='';
+    await refresh();
+  }
+}
+
+async function rdOperation(name,action,row) {
+  const slot=managedSlot(findInst(name));
+  const data=await rdList();
+  const inst=data.instances.find(i=>i.slot===slot);
+  if(!inst || (row && row.id!==inst.id))throw Error('实例已变化，请刷新');
+  if(action==='start' && inst.state!=='running') {
+    const risk=rdBudget(data,inst.spec.memory);
+    if(risk&&!confirm(risk+' 仍然启动？'))throw Error('已取消启动');
+  }
+  await rdRun(action,{name,slot,id:inst.id});
+}
+
+function rdControls(inst,row) {
+  const name=inst.name, active=row.state==='running';
+  $('rdInfo').textContent='ReDroid '+row.slot+' · '+row.spec.cpu+' 核 · '+row.spec.memory/1024+' GB';
+  $('rdActions').hidden=false;
+  $('rdEdit').onclick=()=>{$('rdPanel').close();openConfig('edit',name,row);};
+  $('rdRestart').hidden=$('rdStop').hidden=!active;
+  $('rdDelete').hidden=active;
+  for(const [id,act,title] of [['rdRestart','restart','重启'],['rdStop','stop','停止'],['rdDelete','delete','删除']]) {
+    $(id).onclick=async()=>{
+      if(!confirm(title+'「'+name+'」？'+(act==='delete'?'保留独立数据卷和历史记录。':'')))return;
+      $('rdPanel').close();
+      try{
+        await rdOperation(name,act,row);
+        if(act==='delete')await rdList();
+        lastSig='';
+        await refresh();
+      }catch(e){alert(String(e));}
+    };
+  }
+}
+
 function managedSlot(inst) {
   return IS_WEB_MODE && ENV_INFO?.redroidSlots?.find(n=>inst?.addr==='127.0.0.1:'+(15554+n));
 }
@@ -6505,6 +6652,8 @@ function openRedroid(inst) {
   $('rdInfo').textContent = 'ReDroid '+slot+' · '+inst.addr;
   $('rdClose').onclick = () => box.close();
   box.querySelector('details').open = false;
+  box.querySelector('details').hidden=rdManaged();
+  $('rdActions').hidden=true;
   box.showModal();
   let seq = 0;
   box.onclose = () => { seq++; };
@@ -6514,12 +6663,21 @@ function openRedroid(inst) {
     link.disabled = true;
     link.textContent = '连接实例';
     try {
+      const rd=rdManaged() ? (await rdList()).instances.find(i=>i.slot===slot) : null;
       const data = await invoke('redroid_status',{name});
       if (!box.open || ticket !== seq) return;
       if (!current() || data.slot !== slot) throw Error('实例绑定已变更');
       const online = running[name] === data.address;
       state.textContent = !data.listening ? 'ADB 端口未就绪' : online ? 'ADB 已连接' : '可以尝试连接';
       link.textContent = online ? '断开连接' : '连接实例';
+      if(rd) {
+        rdControls(inst,rd);
+        if(!online) {
+          const up=rd.state==='running';
+          state.textContent=up?(data.listening?'等待连接':'Android 启动中'):rd.state==='created'?'已创建':'已停止';
+          link.textContent=up?'连接实例':'启动实例';
+        }
+      }
       if (online) invoke('device_health',{serial:data.address}).then(h => {
         if (box.open && ticket === seq && current() && running[name] === data.address && h?.state)
           state.textContent = healthText[h.state] || memoryWarning(h.memory?.pressure) || '设备在线';
@@ -6528,7 +6686,7 @@ function openRedroid(inst) {
       link.onclick = () => {
         if (!current() || Boolean(running[name]) !== online) return update();
         box.close();
-        if (online) stop(name); else start(name);
+        if (online) stop(name,true); else start(name);
       };
     } catch (e) { if(ticket===seq) state.textContent = String(e); }
   }
@@ -6898,6 +7056,10 @@ function syncCost() {
     $('cost').textContent = '远程 ADB · 不占本机资源';
     return;
   }
+  if(rdDraft) {
+    $('cost').textContent='ReDroid · '+$('rdRam').value/1024+' GB · '+$('rdCpu').value+' 核';
+    return;
+  }
   const mem = parseInt($('selMem').value, 10) || 4096;
   const disk = parseInt($('selDisk').value, 10) || 8;
   $('cost').innerHTML = '<b>' + Math.round(mem / 1024) + ' GB</b> 内存 · <b>' + disk + ' GB</b> 磁盘';
@@ -6947,7 +7109,7 @@ function setCfgKind(kind) {
 }
 
 toggleSwitch('swCfgHelper', () => {});
-function openConfig(mode, name) {
+function openConfig(mode, name, row) {
   imageView++;
   $('imgSelect').value = '';
   setSwitch('swCfgHelper', true);
@@ -6957,17 +7119,33 @@ function openConfig(mode, name) {
   w.dataset.mode = mode;
   const isEdit = mode === 'edit';
   const a = isEdit ? avds.find((x) => x.name === name) : null;
-  const isRemEdit = isEdit && isRemoteInst(a);
+  const isRemEdit = isEdit && !row && isRemoteInst(a);
+  const rd=rdHost()&&!isRemEdit;
+  rdDraft=rd?{row}:null;
+  $('rdConfig').hidden=!rd;
+  $('hwSec').style.display=rd?'none':'';
+  $('selModel').disabled=!!row;
+  $('cfgKindSeg').querySelector('[data-kind="local"]').textContent=rd?'新建 ReDroid':'新建本地实例';
+  if(rd) {
+    $('rdRam').value=String(row?.spec.memory||2048);
+    $('rdCpu').value=String(row?.spec.cpu||1.5);
+    $('rdFps').value=String(row?.spec.fps||30);
+    $('rdFps').disabled=!!row;
+    $('rdImages').replaceChildren();
+    $('btnCreate').disabled=$('btnCreateOnly').disabled=rdBusy;
+    $('rdBudget').textContent='';
+    rdImages();
+  }
 
   if ($('cfgKindBar')) $('cfgKindBar').hidden = isEdit;
-  if ($('probeStrip')) $('probeStrip').style.display = isEdit ? 'none' : '';
+  if ($('probeStrip')) $('probeStrip').style.display = isEdit || rd ? 'none' : '';
   $('cfgSub').textContent = isEdit ? '· ' + name : '';
-  $('cfgNote').classList.toggle('show', isEdit && !isRemEdit);
-  $('imgSec').style.display = isEdit ? 'none' : '';
+  $('cfgNote').classList.toggle('show', isEdit && !isRemEdit && !rd);
+  $('imgSec').style.display = isEdit || rd ? 'none' : '';
   if ($('fbSec')) $('fbSec').style.display = isEdit ? 'none' : '';
   $('cfgCancel').style.display = isEdit ? '' : 'none';
   // 打开面板就探测一次环境（缓存，点「重新探测」才重跑）
-  if (!isRemEdit) runProbe(false);
+  if (!isRemEdit && !rd) runProbe(false);
 
   if (isRemEdit && a) {
     $('inpRemName').value = a.name;
@@ -6983,7 +7161,8 @@ function openConfig(mode, name) {
   } else if (isEdit && a) {
     $('inpName').value = a.name;
     $('inpName').setAttribute('readonly', '');
-    const model = a.width + ',' + a.height + ',' + a.dpi;
+    const hw=row?.spec||a;
+    const model = hw.width + ',' + hw.height + ',' + hw.dpi;
     const sel = $('selModel');
     // 型号列表里没有这个分辨率时，临时加一项，避免下拉显示错乱
     if (!Array.from(sel.options).some((o) => o.value === model)) {
@@ -7000,7 +7179,8 @@ function openConfig(mode, name) {
   } else {
     $('inpName').removeAttribute('readonly');
     $('inpName').value = autoName();
-    $('selModel').value = '1080,2400,420';
+    $('selModel').querySelector('[value="1280,2856,495"]').hidden=rd;
+    $('selModel').value = rd?'720,1280,320':'1080,2400,420';
     $('selMem').value = '4096';
     $('selDisk').value = '8';
     $('selGpu').value = 'host';
@@ -7025,7 +7205,7 @@ function openConfig(mode, name) {
     setCfgKind('local');
   }
   $('nameHint').textContent = '';
-  syncImgBadges();
+  if(!rd)syncImgBadges();
   syncCost();
   w.classList.add('show');
   centerWin(w);
@@ -7038,6 +7218,7 @@ function centerWin(w) {
 }
 
 function closeConfig() {
+  rdDraft=null;rdView++;
   imageView++;
   $('cfgWin').classList.remove('show');
 }
@@ -7051,6 +7232,11 @@ $('imgGrid').addEventListener('click', (e) => {
 });
 $('selMem').addEventListener('change', syncCost);
 $('selDisk').addEventListener('change', syncCost);
+$('rdCpu').onchange=$('rdRam').onchange=()=>{
+  syncCost();
+  if(rdDraft?.data)$('rdNotice').textContent=rdDraft.row?'':rdBudget(rdDraft.data,+$('rdRam').value);
+};
+$('rdReload').onclick=()=>rdImages(true);
 // btnNew 由 render() 动态插入（列表末尾），绑定写在那里
 $('cfgClose').addEventListener('click', closeConfig);
 $('cfgCancel').addEventListener('click', closeConfig);
@@ -7387,6 +7573,7 @@ if ($('btnRemPair')) $('btnRemPair').addEventListener('click', doAdbPair);
 
 $('btnCreate').addEventListener('click', () => {
   if (cfgKind === 'remote') doBindRemote(cfgMode !== 'edit');
+  else if(rdDraft)rdSave(true);
   else if (cfgMode === 'edit') doSaveEdit();
   else doCreate(true);
 });
@@ -7394,6 +7581,7 @@ $('btnCreate').addEventListener('click', () => {
 // 「仅创建」/「仅绑定」：只入列表，不启动/不连接
 $('btnCreateOnly').addEventListener('click', () => {
   if (cfgKind === 'remote') doBindRemote(false);
+  else if(rdDraft)rdSave(false);
   else doCreate(false);
 });
 
@@ -12490,6 +12678,11 @@ function setPick(p) {
   // 切到行为页时按当前实例刷一次人格，避免刚启动实例还没选完时一直停在「先选一台设备」
   if (p === 'behavior') loadInstanceNotes(false);
   if (p==='device'||p==='data')refreshEnvRows();
+  if(p==='device'){
+    $('androidEntry').hidden=IS_WEB_MODE;
+    $('rdResources').hidden=!rdHost();
+    if(rdHost())rdImages(true);
+  }
   if (p==='about')fillAbout();
 
   if (p==='connection')loadScreenOpts();

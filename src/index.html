@@ -1328,6 +1328,11 @@
 
     <!-- ========== 设备与连接 ========== -->
     <section class="pane" id="paneDevice">
+      <div class="s-card" id="rdResources" hidden>
+        <div class="s-row"><div class="grow"><div class="s-t">ReDroid · Android 镜像</div><div class="s-sub" id="rdEnv"></div></div>
+        <button class="s-btn" id="rdReload">刷新</button></div>
+        <div id="rdCatalog"></div>
+      </div>
       <div class="s-card" id="androidEntry"><div class="s-row" data-title="Android 模拟器引擎 系统镜像 ADB 下载">
         <div class="grow"><div class="s-t">模拟器与系统镜像</div><div class="s-sub">按需安装引擎和镜像，管理本机版本</div></div>
         <button class="s-btn" id="androidManage" type="button">管理</button>
@@ -2131,6 +2136,20 @@
       <div class="hint img-miss-hint" id="imgHint" hidden></div>
     </section>
 
+    <section class="sec" id="rdConfig" hidden>
+      <div class="sec-t repo-line">系统镜像<span class="s-sub" id="rdBudget"></span></div>
+      <div id="rdImages"></div>
+      <div class="row3">
+        <div class="field"><label for="rdRam">内存</label><select id="rdRam">
+          <option value="1024">1 GB</option><option value="1536">1.5 GB</option><option value="2048" selected>2 GB</option><option value="3072">3 GB</option><option value="4096">4 GB</option>
+        </select></div>
+        <div class="field"><label for="rdCpu">CPU 核数</label><select id="rdCpu">
+          <option>1</option><option selected>1.5</option><option>2</option><option>3</option><option>4</option>
+        </select></div>
+        <div class="field"><label for="rdFps">帧率上限</label><select id="rdFps"><option>15</option><option selected>30</option><option>60</option></select></div>
+      </div>
+      <div id="rdNotice" class="hint" role="status"></div>
+    </section>
     <section class="sec" id="hwSec">
       <div class="sec-t">高级选项</div>
       <div class="row3">
@@ -2498,6 +2517,9 @@
   <div id="rdInfo"></div>
   <div class="rd-line"><span id="rdState" role="status"></span><button id="rdRefresh">刷新</button></div>
   <button id="rdLink"></button>
+  <div class="rd-line" id="rdActions" hidden>
+    <button id="rdEdit">编辑配置</button><button id="rdRestart">重启</button><button id="rdStop">停止</button><button id="rdDelete">删除实例</button>
+  </div>
   <details><summary>服务器管理</summary>
     <p>断开连接后容器仍在运行。启停容器请在服务器终端执行。</p>
     <div class="rd-line"><button data-rd="status">复制状态命令</button><button data-rd="start">复制启动命令</button><button data-rd="stop">复制停止命令</button></div>

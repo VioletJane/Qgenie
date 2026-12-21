@@ -1,0 +1,14 @@
+[Unit]
+Description=Qgenie local instance management
+
+[Socket]
+ListenStream=/run/qgenie-manager.sock
+SocketUser=root
+SocketGroup=qgenie
+SocketMode=0660
+Accept=yes
+MaxConnections=6
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

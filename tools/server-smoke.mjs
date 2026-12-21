@@ -50,6 +50,7 @@ try {
   const info=(await (await rpc('env_info',headers)).json()).data;
   assert.equal(info.webMode,true);
   assert.deepEqual(info.redroidSlots,[]);
+  if(info.instanceEngine==='redroid')assert.equal(info.instanceManagement,false);
   assert.equal((await (await rpc('redroid_status',headers)).json()).ok,false);
   assert.equal((await fetch(url+'/plugins/example/a.png')).status,401);
   const status=(await (await rpc('webui_status',headers)).json()).data;

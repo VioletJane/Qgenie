@@ -9,7 +9,8 @@ const MAX_LINE: usize = 64 * 1024;
 const MAX_TOTAL: usize = 256 * 1024;
 
 pub(crate) fn available() -> bool {
-    std::fs::metadata(Path::new(SOCKET_PATH)).is_ok_and(|m| m.file_type().is_socket())
+    std::env::var("QGENIE_REDROID_MANAGER").as_deref() == Ok("1")
+        && std::fs::metadata(Path::new(SOCKET_PATH)).is_ok_and(|m| m.file_type().is_socket())
 }
 
 pub(crate) fn request(req: &Value, progress: impl FnMut(&str)) -> Result<Value, String> {

@@ -150,6 +150,8 @@ fn slots(raw: &str) -> Result<Vec<u16>,String> {
 }
 
 pub(crate) fn configured() -> Result<Vec<u16>, String> {
+    #[cfg(target_os="linux")]
+    if crate::redroid_client::available() { return Ok(crate::redroid::slots()); }
     slots(&std::env::var("QGENIE_REDROID_SLOTS").unwrap_or_default())
 }
 

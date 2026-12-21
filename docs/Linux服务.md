@@ -47,7 +47,7 @@ node tools/server-smoke.mjs src-tauri/target/release/qgenie-server
 
 配置的 ReDroid 槽位使用 cgroup v2。CPU 按配额计算，首个样本显示「—」，内存读 memory.current，进度条按 memory.max 计算。缺少映射或统计权限时不使用整机数据。普通远程设备读取 Android 侧统计。磁盘取设备 /data，帧率来自对应的活动投屏。WebUI 无需访问 Docker 套接字。
 
-仅在允许特权容器的专用主机上操作。脚本按 [ReDroid 官方部署方式](https://github.com/remote-android/redroid-doc) 使用特权容器，Android 应用可能影响宿主安全，请勿在其中安装不可信的软件。WebUI 服务使用独立普通用户，不加入 docker 组，不需要免密 sudo。容器由管理员通过服务器终端管理。
+仅在允许特权容器的专用主机上操作。脚本按 [ReDroid 官方部署方式](https://github.com/remote-android/redroid-doc) 使用特权容器，Android 应用可能影响宿主安全，请勿在其中安装不可信的软件。WebUI 服务使用独立普通用户，不加入 docker 组，不需要免密 sudo。默认由管理员通过服务器终端管理，可选启用下方的本机管理组件。
 
 宿主需安装本地 Docker Engine、ADB、Node 及支持 binder_linux 的内核。脚本默认使用腾讯云镜像站的固定 Android 12 x86-64 镜像摘要。仅对受支持的主机使用。已预装相同摘要时无需重新下载。
 
@@ -64,14 +64,31 @@ start 首次执行时自动拉取、创建和启动，也可用 pull 或 create 
 
 1. 创建专用普通用户 qgenie，家目录 /var/lib/qgenie，权限 0700。将二进制安装到 /opt/qgenie/qgenie-server，将 qgenie-server.service 安装到 /etc/systemd/system。若需要开机自动加载 Binder，将 binder_linux 写入 /etc/modules-load.d/qgenie-redroid.conf。
 2. 在 /etc/qgenie/server.env 中设置 QGENIE_REDROID_SLOTS=1，多实例用逗号分隔。仅填写已分配给本服务的槽位。新槽位启动时自动添加本地 ADB 绑定，已有同地址的绑定保留原名。启动重试结束后可手动重新连接。取消自动连接时先从环境文件中移除相应编号，避免重启后重新绑定。
-3. 运行 sudo systemctl daemon-reload 和 sudo systemctl enable --now qgenie-server。修改环境文件后运行 sudo systemctl restart qgenie-server。WebUI 内的「断开」只断开 ADB，停止容器使用管理员命令。自动启动的桌面端和容器互不依赖。
+3. 运行 sudo systemctl daemon-reload 和 sudo systemctl enable --now qgenie-server。修改环境文件后运行 sudo systemctl restart qgenie-server。WebUI 内的「断开」只断开 ADB，未安装管理组件时，停止容器使用管理员命令。自动启动的桌面端和容器互不依赖。
 4. 同一台机器上的其他进程也可能连接回环 ADB，请限制主机账户访问。通过 SSH 隧道使用 WebUI，避免在公网开放 8765、5037 和实例端口。
+
+## 可选的 WebUI 实例管理
+
+适用环境为 x86_64 Linux、systemd、Python 3.10+、Docker 和已加载的 binder_linux。仅在专用服务器上启用，所有持有 WebUI 登录令牌的人都能管理这些特权 Android 实例。要求 /opt/qgenie 及其父目录由 root 持有且普通用户不可写。先按上文为现有实例登记 ID。未运行的老实例请在计划启动时登记。
+
+在 /etc/qgenie/server.env 中单独增加一行 QGENIE_REDROID_MANAGER=1，再从仓库根目录执行以下命令。管理器以 systemd socket 按需唤起，只接受本机 qgenie 用户。升级时同步更新三个 Python 文件。
+
+```sh
+sudo install -d -o root -g root -m 0755 /opt/qgenie/manager
+sudo install -o root -g root -m 0644 tools/redroid/manager.py tools/redroid/images.py tools/redroid/engine.py /opt/qgenie/manager/
+sudo install -o root -g root -m 0644 tools/redroid/qgenie-manager.socket tools/redroid/qgenie-manager@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now qgenie-manager.socket
+sudo systemctl restart qgenie-server
+```
+
+启用后以 /etc/qgenie/redroid-N.id 登记的实例为准。资源中心和新建面板共用同一份 Android 12 固定摘要镜像，腾讯源失败后尝试官方源。创建前选择设备型号和帧率，创建后可改 CPU 和内存。首次从 WebUI 启动时应用保存的初始化设置，旧容器不补跑初始化。停止与断开 ADB 分开。只有已停止的容器允许删除，数据卷与历史保留，旧卷占用的编号不会自动复用。管理员应单独备份并管理这些卷。关闭管理功能时执行 sudo systemctl disable --now qgenie-manager.socket，核对 QGENIE_REDROID_SLOTS 再重启服务。
 
 ## 从浏览器使用
 
 在客户端终端运行 `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18765:127.0.0.1:8765 用户名@服务器`，保持终端打开，在 Chrome 或 Edge 打开 http://127.0.0.1:18765 。本地登录令牌见服务器数据目录的 data/config/webui.json，勿附在分享链接里。事件连接中断后按 1、2、4、8、16、30 秒退避，最长间隔 30 秒。会话失效时需重新登录。
 
-在实例的更多菜单中选择「管理 ReDroid」，检查 ADB 端口和连接状态，按需连接或断开。仅管理员配置的槽位显示此入口。服务器管理折叠区可复制终端命令，网页没有 Docker 权限。端口可达不代表 Android 已完成启动。
+在实例的更多菜单中选择「管理 ReDroid」，检查 ADB 端口和连接状态，按需连接或断开。仅已登记的槽位显示此入口。未启用管理组件时可复制终端命令。端口可达不代表 Android 已完成启动。
 
 插件页面通过登录校验后，WebUI 将静态 img 标签引用的同插件本地 PNG、JPEG、WebP、GIF 随页面交付，每页最多 32 次引用、原图合计 4 MiB。沙箱不接收登录凭据。动态路径和 CSS 背景图建议直接使用内嵌资源。
 

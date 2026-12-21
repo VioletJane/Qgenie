@@ -1,0 +1,14 @@
+[Unit]
+Description=Qgenie instance operation
+After=docker.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /opt/qgenie/manager/manager.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=610
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+UMask=0022
