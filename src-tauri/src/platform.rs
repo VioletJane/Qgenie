@@ -46,17 +46,25 @@ pub(crate) fn kill_tree(pid: u32) {
 
 #[cfg(windows)]
 pub(crate) fn pid_alive(pid: u32) -> bool {
-    let Ok(out) = background("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-    else {
-        return true;
-    };
-    if !out.status.success() { return true; }
-    // 没有匹配时输出的是提示文字，不是 CSV 行
-    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")[..])
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_INVALID_PARAMETER};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    // Only a missing PID or a signalled process is proof of exit.
+    unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return GetLastError() != ERROR_INVALID_PARAMETER;
+        }
+        let alive = WaitForSingleObject(h, 0) != 0;
+        CloseHandle(h);
+        alive
+    }
 }
 
+#[cfg(windows)]
+#[test]
+fn current_process_is_alive() {
+    assert!(pid_alive(std::process::id()));
+}
 
 #[cfg(target_os="linux")]
 pub(crate) fn pid_alive(pid:u32)->bool {

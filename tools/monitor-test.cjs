@@ -103,7 +103,11 @@ const assert = require('node:assert/strict');
     };
 
     // 1. 正常正值渲染
-    await p.evaluate(() => openMonitor('inst-a'));
+    await p.evaluate(() => {
+      if (!findInst('inst-a')) avds.push({name:'inst-a',kind:'remote'});
+      openCtx(document.body, 'inst-a');
+    });
+    await p.locator('#ctxMenu [data-act="monitor"]').click();
     await resolveUsage('emulator-5554', {
       cpu_pct: 42, mem_gb: 2.5, disk_gb: 3.2, disk_total_gb: 8.0, fps: 58,
     });

@@ -20,6 +20,16 @@ if id=$(docker container inspect --format '{{.Id}}' "$name" 2>/dev/null); then
 else
     docker version --format '{{.Server.Version}}' >/dev/null
 fi
+# Only hand the service a validated ID. It needs no access to the Docker socket.
+publish_id() {
+    [ "${#id}" -eq 64 ] || exit 1
+    case "$id" in *[!0-9a-f]*) exit 1 ;; esac
+    [ -d /etc/qgenie ] || install -d -m 0755 /etc/qgenie
+    tmp=$(mktemp /etc/qgenie/.redroid.XXXXXX)
+    printf '%s\n' "$id" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "/etc/qgenie/redroid-$1.id"
+}
 case "$1" in
     status) echo "$state" ;;
     pull) docker pull "$image" ;;
@@ -36,6 +46,7 @@ case "$1" in
               androidboot.redroid_dpi=320 androidboot.redroid_fps=30)
             state=created
         fi
+        publish_id "$2"
         if [ "$1" = create ]; then echo "$state"; exit 0; fi
         if [ "$state" != running ]; then docker start "$id" >/dev/null; fi
         echo running ;;

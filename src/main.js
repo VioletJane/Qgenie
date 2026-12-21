@@ -6265,7 +6265,7 @@ function showQuit(names) {
     }
     if ($('scWin').classList.contains('show')) syncScreenStats();
     lastStreamFps = scMode ? Math.round(fps) : 0;
-    if (scMode) { try { invoke('report_fps', { fps: lastStreamFps }).catch(() => {}); } catch (e) {} }
+    if (scMode) { try { invoke('report_fps', { fps: lastStreamFps, serial: stageLink?.serial, streamId: stageLink?.streamId }).catch(() => {}); } catch (e) {} }
     if (typeof pushStageToSurfaces === 'function') pushStageToSurfaces();
     frames = 0;
     fpsAt = now;
@@ -6502,8 +6502,6 @@ function openCtx(btn, name) {
   setVis('[data-act="redroid"]', !!managedSlot(inst));
   setVis('[data-act="config"]', !isPhy && !managedSlot(inst));
   setVis('[data-act="snapshots"]', !!inst && !isPhy && !isRem);
-  const monBtn = m.querySelector('[data-act="monitor"]');
-  if (monBtn) monBtn.style.display = (isRem || isPhy) ? 'none' : '';
   const sep = m.querySelector('[data-ctx-sep]');
   if (sep) sep.hidden = isPhy;
   const rmBtn = m.querySelector('[data-act="remove"]');
@@ -7342,7 +7340,7 @@ $('btnCreateOnly').addEventListener('click', () => {
 
 /* ================= 占用监控 ================= */
 
-let monTimer = null;
+let monTimer = null, monEpoch = 0;
 let monName = '';
 const monHist = [];
 
@@ -7350,34 +7348,58 @@ function openMonitor(name) {
   monName = name;
   $('monSub').textContent = '· ' + name;
   monHist.length = 0;
-  // 初始填满，曲线一打开就是完整的
-  for (let i = 0; i < 60; i++) monHist.push(0);
+  drawChart();
   $('monWin').classList.add('show');
   centerWin($('monWin'));
   startMon();
 }
 
+function paintMonitor(u = {}) {
+  const label = { device: '设备', qemu: '模拟器进程', container: '容器' }[u.source];
+  $('monSub').textContent = '· ' + monName + (label ? ' · ' + label : '');
+  const metric = (key, value, digits, unit, max) => {
+    const valid = Number.isFinite(value);
+    setCard('m' + key, 'b' + key, valid ? value.toFixed(digits) : '—',
+      valid ? unit : '', valid && max > 0 ? value : 0, max);
+  };
+  metric('Cpu', u.cpu_pct, 0, '%', 100);
+  metric('Mem', u.mem_gb, 1, 'GB', u.mem_total_gb);
+  metric('Disk', u.disk_gb, 1, 'GB', u.disk_total_gb);
+  metric('Fps', u.fps, 0, 'fps', 60);
+}
+
 function startMon() {
   stopMon();
+  const epoch = monEpoch;
+  let pending = false, previous;
+  paintMonitor();
   const tick = async () => {
-    const serial = running[monName] || null;
-    try {
-      const u = await invoke('usage', { serial });
-      setCard('mCpu', 'bCpu', u.cpu_pct.toFixed(0), '%', u.cpu_pct, 100);
-      setCard('mMem', 'bMem', u.mem_gb.toFixed(1), 'GB', u.mem_gb, 8);
-      setCard('mDisk', 'bDisk', u.disk_gb.toFixed(1), 'GB',
-               u.disk_total_gb > 0 ? (u.disk_gb / u.disk_total_gb * 100) : 0, 100);
-      setCard('mFps', 'bFps', u.fps.toFixed(0), 'fps', Math.min(u.fps, 60), 60);
-      monHist.push(u.cpu_pct);
-      if (monHist.length > 60) monHist.shift();
+    if (pending || epoch !== monEpoch) return;
+    const serial = running[monName];
+    if (previous !== serial) {
+      previous = serial;
+      monHist.length = 0;
       drawChart();
-    } catch (e) { /* 实例没起来时忽略 */ }
+      paintMonitor();
+    }
+    if (!serial) return;
+    pending = true;
+    let sample;
+    try { sample = await invoke('usage', { serial }); }
+    catch { sample = {}; }
+    finally { pending = false; }
+    if (epoch !== monEpoch || serial !== running[monName]) return;
+    paintMonitor(sample);
+    monHist.push({ at: performance.now(), value: sample.cpu_pct });
+    while (monHist[0].at < performance.now() - 60000) monHist.shift();
+    drawChart();
   };
   tick();
   monTimer = setInterval(tick, 1000);
 }
 
 function stopMon() {
+  monEpoch++;
   if (monTimer) clearInterval(monTimer);
   monTimer = null;
   if (monTweenState) {
@@ -7435,14 +7457,20 @@ function setCard(vId, bId, val, unit, barVal, barMax) {
 
 function drawChart() {
   const W = 300, H = 88;
-  const n = monHist.length;
-  const pts = monHist.map((v, i) => {
-    const x = (i / Math.max(n - 1, 1)) * W;
-    const y = H - (Math.max(0, Math.min(100, v)) / 100) * H;
-    return x.toFixed(1) + ',' + y.toFixed(1);
-  });
-  $('chartPath').setAttribute('d', 'M' + pts.join(' L'));
-  $('chartArea').setAttribute('d', 'M0,' + H + ' L' + pts.join(' L') + ' L' + W + ',' + H + ' Z');
+  const now = performance.now();
+  let path = '', area = '', last = null;
+  for (const {at, value} of monHist) {
+    if (!Number.isFinite(value)) { last = null; continue; }
+    const x = Math.max(0, W - (now - at) * W / 60000).toFixed(1);
+    const y = (H * (1 - Math.max(0, Math.min(100, value)) / 100)).toFixed(1);
+    const point = x + ',' + y;
+    const connected = last && at - last.at < 2200;
+    path += (connected ? ' L' : ' M') + point;
+    if (connected) area += ' M' + last.x + ',' + H + ' L' + last.point + ' L' + point + ' L' + x + ',' + H + ' Z';
+    last = { at, x, point };
+  }
+  $('chartPath').setAttribute('d', path);
+  $('chartArea').setAttribute('d', area);
 }
 
 $('monClose').addEventListener('click', () => {

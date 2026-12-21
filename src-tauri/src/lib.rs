@@ -1,6 +1,9 @@
 //! Shared Qgenie runtime. The desktop feature adds native commands and the window shell.
 #![cfg_attr(not(feature="desktop"), allow(dead_code))]
 mod bridge;
+mod monitor;
+#[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
+mod container_usage;
 #[cfg(all(feature="server",not(feature="desktop")))]
 mod service;
 #[cfg(all(feature="server",not(feature="desktop")))]
@@ -105,6 +108,7 @@ pub struct StreamSession {
     pub clip_seq: u64,
     pub clip_text: String,
     pub meta: Option<scrcpy::StreamMeta>,
+    fps: Option<(std::time::Instant, u32)>,
     /// 读线程是否已判定这条流死了
     pub dead: bool,
 }
@@ -129,6 +133,7 @@ impl StreamSession {
             clip_seq: 0,
             clip_text: String::new(),
             meta: None,
+            fps: None,
             dead: false,
         }
     }
@@ -141,8 +146,7 @@ pub struct AppState {
     /// serial -> 该实例的推流会话（多实例关键结构）
     /// serial -> 推流会话。用 Arc 是为了让 Agent 后台线程能共享
     pub streams: Arc<Mutex<HashMap<String, StreamSession>>>,
-    /// 占用监控：每个 serial 上一次的 (时刻, qemu 累计 CPU 秒)
-    pub cpu_prev: Mutex<HashMap<String, (f64, f64)>>,
+    cpu_prev: Mutex<HashMap<String, monitor::Baseline>>,
     /// 前端上报的推流帧率（整数），供占用监控与性能悬浮窗插件读取
     pub last_fps: Arc<std::sync::atomic::AtomicU32>,
     /// 无障碍控件树缓存（每 serial 一份最新快照）
@@ -294,7 +298,12 @@ async fn set_title(app: AppHandle, state: State<'_, AppState>, name: String) -> 
 
 /// 前端上报当前推流帧率，供「占用监控」显示。
 #[cfg_attr(feature="desktop", tauri::command)]
-fn report_fps(state: State<'_, AppState>, fps: u32) {
+fn report_fps(state: State<'_, AppState>, fps: u32, serial: Option<String>, stream_id: Option<u64>) {
+    if let (Some(serial), Some(id)) = (serial, stream_id) {
+        let mut streams = state.streams.lock().unwrap();
+        let Some(stream) = streams.get_mut(&serial).filter(|s| s.accepts(id)) else { return };
+        stream.fps = Some((std::time::Instant::now(), fps));
+    }
     state.last_fps.store(fps, Ordering::Relaxed);
 }
 
@@ -798,99 +807,19 @@ async fn device_screen_power(
     .map_err(|_| "切换屏幕状态线程异常".to_string())?
 }
 
-/// 实例占用快照，供「占用监控」窗口采样。
-#[derive(serde::Serialize, Clone)]
-pub struct Usage {
-    pub cpu_pct: f64,
-    pub mem_gb: f64,
-    pub disk_gb: f64,
-    pub disk_total_gb: f64,
-    pub fps: f64,
-}
-
-/// 采集占用。
-///   CPU / 内存：宿主上真实的 qemu 进程（走 Win32 API，不 fork 子进程）
-///   磁盘：设备端 /data 的 df
-///   帧率：前端上报的推流帧率
-///
-/// 注意：**绝不能在这里 fork PowerShell 去查进程**。原来那版每秒起两个 powershell.exe
-/// （每个 ~150ms），实测让窗口直接变成"未响应"。现在改成直接调 Win32
-/// （CreateToolhelp32Snapshot + OpenProcess + GetProcessTimes），单次 <1ms。
 #[cfg_attr(feature="desktop", tauri::command)]
-async fn usage(state: State<'_, AppState>, serial: Option<String>) -> Result<Usage, String> {
-    let adb = {
-        let g = state.sdk.lock().unwrap();
-        let sdk = g.as_ref().ok_or("未找到 Android SDK")?;
-        sdk.adb.clone()
-    };
-
-    // --- 磁盘：设备端 /data 使用量（37ms，走 adb，可接受）---
-    let (mut used, mut total) = (0.0f64, 0.0f64);
-    if let Some(s) = serial.as_deref() {
-        if let Ok(o) = crate::host::background(&adb)
-            .args(["-s", s, "shell", "df -k /data"])
-            .output()
-        {
-            let txt = String::from_utf8_lossy(&o.stdout);
-            for line in txt.lines().skip(1) {
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                if cols.len() >= 3 {
-                    if let (Ok(t), Ok(u)) = (cols[1].parse::<f64>(), cols[2].parse::<f64>()) {
-                        total = t / 1024.0 / 1024.0;
-                        used = u / 1024.0 / 1024.0;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
-    // --- CPU / 内存：直接查宿主 qemu 进程 ---
-    // 先把这个 serial 映射回本进程启动的 emulator.exe，只统计它的子进程。
-    // 映射不到（实例不是本应用启的）时退回汇总，至少数字还能量级正确。
-    let mut parent_pid: Option<u32> = None;
-    if let Some(s) = serial.as_deref() {
-        let avd_name = {
-            let g = state.sdk.lock().unwrap();
-            g.as_ref().map(|sdk| avd::avd_of_serial(sdk, s))
-        };
-        if let Some(n) = avd_name.filter(|n| !n.is_empty()) {
-            if let Ok(mut procs) = state.procs.lock() {
-                if let Some(c) = procs.get_mut(&n) {
-                    parent_pid = Some(c.id());
-                }
-            }
-        }
-    }
-    let (cpu_secs, mem_bytes) = qemu_usage(parent_pid);
-    let mem = mem_bytes as f64 / 1024.0 / 1024.0 / 1024.0;
-    let cores = std::thread::available_parallelism()
-        .map(|n| n.get() as f64)
-        .unwrap_or(1.0);
-    let now = now_secs();
-
-    let mut cpu = 0.0f64;
-    {
-        let key = serial.clone().unwrap_or_default();
-        let mut prev = state.cpu_prev.lock().unwrap();
-        if let Some((t0, c0)) = prev.get(&key).copied() {
-            let dt = now - t0;
-            if dt > 0.05 {
-                cpu = ((cpu_secs - c0) / dt / cores * 100.0).clamp(0.0, 100.0);
-            }
-        }
-        prev.insert(key, (now, cpu_secs));
-    }
-
-    let _ = &state;
-
-    Ok(Usage {
-        cpu_pct: (cpu * 10.0).round() / 10.0,
-        mem_gb: (mem * 100.0).round() / 100.0,
-        disk_gb: (used * 10.0).round() / 10.0,
-        disk_total_gb: (total * 10.0).round() / 10.0,
-        fps: state.last_fps.load(Ordering::Relaxed) as f64,
-    })
+async fn usage(state: State<'_, AppState>, serial: Option<String>) -> Result<monitor::Usage, String> {
+    let serial = serial.filter(|s| !s.is_empty()).ok_or("实例未连接")?;
+    let sdk = state.sdk.lock().unwrap().clone().ok_or("未找到 Android SDK")?;
+    let procs = state.procs.clone();
+    let key = serial.clone();
+    let sample = crate::bridge::async_runtime::spawn_blocking(move || {
+        monitor::collect(&sdk, &procs, &key)
+    }).await.map_err(|_| "采样线程异常")??;
+    let fps = state.streams.lock().unwrap().get(&serial)
+        .filter(|s| s.accepts(s.id) && s.stream.is_some())
+        .and_then(|s| s.fps).filter(|(at, _)| at.elapsed().as_secs() < 3).map(|(_, fps)| fps);
+    Ok(sample.finish(serial, &mut state.cpu_prev.lock().unwrap(), fps))
 }
 
 fn now_secs() -> f64 {
@@ -898,89 +827,6 @@ fn now_secs() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
-}
-
-/// 返回 (qemu 累计 CPU 秒, qemu 常驻内存字节)。走 Win32，不 fork。
-///
-/// `parent` 指定时只统计「这个 emulator.exe 拉起来的 qemu」。
-/// 以前这里无条件汇总**所有** qemu 进程：两个实例同时跑时，各自面板显示的
-/// 都是两台的合计，数字看着正常（都在动）但语义是错的，用户按这个判断
-/// 「哪台占用高」会直接判反。
-#[cfg(windows)]
-fn qemu_usage(parent: Option<u32>) -> (f64, u64) {
-    use std::mem::size_of;
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
-    use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
-    };
-
-    let mut cpu_total = 0.0f64;
-    let mut mem_total = 0u64;
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return (0.0, 0);
-        }
-        let mut pe: PROCESSENTRY32W = std::mem::zeroed();
-        pe.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut ok = Process32FirstW(snap, &mut pe) != 0;
-        while ok {
-            let name = String::from_utf16_lossy(
-                &pe.szExeFile[..pe.szExeFile.iter().position(|c| *c == 0).unwrap_or(pe.szExeFile.len())],
-            );
-            if name.starts_with("qemu-system") {
-                // 只认这台实例的子进程；给了 parent 就不统计别人的
-                if let Some(p) = parent {
-                    if pe.th32ParentProcessID != p {
-                        ok = Process32NextW(snap, &mut pe) != 0;
-                        continue;
-                    }
-                }
-                let h = OpenProcess(
-                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
-                    0,
-                    pe.th32ProcessID,
-                );
-                if !h.is_null() {
-                    let mut c = std::mem::zeroed();
-                    let mut e = std::mem::zeroed();
-                    let mut k = std::mem::zeroed();
-                    let mut u = std::mem::zeroed();
-                    if GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) != 0 {
-                        let to_f = |ft: windows_sys::Win32::Foundation::FILETIME| -> f64 {
-                            (((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64) as f64
-                                / 1e7
-                        };
-                        cpu_total += to_f(k) + to_f(u);
-                        // 记住内存：用 GetProcessMemoryInfo 更准，这里用 WorkingSet 的近似
-                        let mut pmc: windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS =
-                            std::mem::zeroed();
-                        pmc.cb = size_of::<windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS>() as u32;
-                        if windows_sys::Win32::System::ProcessStatus::GetProcessMemoryInfo(
-                            h,
-                            &mut pmc,
-                            pmc.cb,
-                        ) != 0
-                        {
-                            mem_total += pmc.WorkingSetSize as u64;
-                        }
-                    }
-                    CloseHandle(h);
-                }
-            }
-            ok = Process32NextW(snap, &mut pe) != 0;
-        }
-        CloseHandle(snap);
-    }
-    (cpu_total, mem_total)
-}
-
-#[cfg(not(windows))]
-fn qemu_usage(_parent: Option<u32>) -> (f64, u64) {
-    (0.0, 0)
 }
 
 #[cfg_attr(feature="desktop", tauri::command)]
@@ -6745,7 +6591,7 @@ pub(crate) fn dispatch_web_rpc(
         }
         "usage" => to_val(run_async(usage(st, arg_opt(&args, "serial", "")))?),
         "report_fps" => {
-            report_fps(st, arg_opt(&args, "fps", "").unwrap_or(0));
+            report_fps(st, arg_opt(&args, "fps", "").unwrap_or(0), arg_opt(&args, "serial", ""), arg_opt(&args, "stream_id", "streamId"));
             Ok(serde_json::Value::Null)
         }
 

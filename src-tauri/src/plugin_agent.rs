@@ -3054,7 +3054,6 @@ mod tests {
         assert!(trace.input > 0 && trace.output > 0);
     }
 
-    #[cfg(windows)]
     #[test]
     fn 本地非流式截断只重试当前决策且不重复执行动作() {
         use std::io::{BufRead, BufReader, Read, Write};

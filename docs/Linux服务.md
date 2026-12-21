@@ -43,6 +43,10 @@ node tools/server-smoke.mjs src-tauri/target/release/qgenie-server
 
 ## ReDroid 实例
 
+「占用监控」按实例采样。管理员执行 `sudo qgenie-redroid start 1` 时，脚本会核验容器标签并更新 `/etc/qgenie/redroid-1.id`。已运行的容器不会重启。升级管理脚本后，对每个已运行的槽位执行一次对应命令。替换容器后也需更新映射。
+
+配置的 ReDroid 槽位使用 cgroup v2。CPU 按配额计算，首个样本显示「—」，内存读 memory.current，进度条按 memory.max 计算。缺少映射或统计权限时不使用整机数据。普通远程设备读取 Android 侧统计。磁盘取设备 /data，帧率来自对应的活动投屏。WebUI 无需访问 Docker 套接字。
+
 仅在允许特权容器的专用主机上操作。脚本按 [ReDroid 官方部署方式](https://github.com/remote-android/redroid-doc) 使用特权容器，Android 应用可能影响宿主安全，请勿在其中安装不可信的软件。WebUI 服务使用独立普通用户，不加入 docker 组，不需要免密 sudo。容器由管理员通过服务器终端管理。
 
 宿主需安装本地 Docker Engine、ADB、Node 及支持 binder_linux 的内核。脚本默认使用腾讯云镜像站的固定 Android 12 x86-64 镜像摘要。仅对受支持的主机使用。已预装相同摘要时无需重新下载。

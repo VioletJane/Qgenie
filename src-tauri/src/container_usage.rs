@@ -1,26 +1,25 @@
 //! Read-only Linux cgroup v2 usage sampler for admin-provisioned ReDroid slots.
-#[cfg(any(target_os = "linux", test))]
 use std::{fs, io::{self, Read}, path::Path};
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn sample(slot: u8) -> Option<(String, f64, u64, f64)> {
-    #[cfg(target_os = "linux")]
-    {
-        sample_at(Path::new("/etc/qgenie"), Path::new("/sys/fs/cgroup"), slot, host_cores)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = slot;
-        None
-    }
+    sample_at(Path::new("/etc/qgenie"), Path::new("/sys/fs/cgroup"), slot, host_cores)
 }
 
-#[cfg(any(target_os = "linux", test))]
+pub(crate) fn memory_limit(id: &str) -> Option<u64> {
+    let id = parse_id(id)?;
+    dirs(Path::new("/sys/fs/cgroup"), &id).into_iter().find_map(|dir| {
+        parse_u64(read_small(&dir.join("memory.max")).ok()?.trim_ascii()).filter(|n| *n > 0)
+    })
+}
+
+fn dirs(root: &Path, id: &str) -> [std::path::PathBuf; 2] {
+    [root.join("system.slice").join(format!("docker-{id}.scope")), root.join("docker").join(id)]
+}
+
 fn host_cores() -> Option<f64> {
     std::thread::available_parallelism().ok().map(|n| n.get() as f64)
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn read_small(path: &Path) -> io::Result<String> {
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
@@ -32,19 +31,16 @@ fn read_small(path: &Path) -> io::Result<String> {
     Ok(buf)
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn parse_u64(s: &str) -> Option<u64> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten()
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn parse_id(raw: &str) -> Option<String> {
     let id = raw.trim_ascii();
     (id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         .then(|| id.to_owned())
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn parse_cpu_secs(raw: &str) -> Option<f64> {
     for line in raw.lines() {
         let mut it = line.split_ascii_whitespace();
@@ -56,7 +52,6 @@ fn parse_cpu_secs(raw: &str) -> Option<f64> {
     None
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn parse_cpu_cores(raw: &str, fallback: fn() -> Option<f64>) -> Option<f64> {
     let mut it = raw.split_ascii_whitespace();
     let quota = it.next()?;
@@ -77,7 +72,6 @@ fn parse_cpu_cores(raw: &str, fallback: fn() -> Option<f64>) -> Option<f64> {
     (cores.is_finite() && cores > 0.0).then_some(cores)
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn sample_dir(dir: &Path, fallback_cores: fn() -> Option<f64>) -> Option<(f64, u64, f64)> {
     let cpu_secs = parse_cpu_secs(&read_small(&dir.join("cpu.stat")).ok()?)?;
     let mem_bytes = parse_u64(read_small(&dir.join("memory.current")).ok()?.trim_ascii())?;
@@ -91,7 +85,6 @@ fn sample_dir(dir: &Path, fallback_cores: fn() -> Option<f64>) -> Option<(f64, u
     Some((cpu_secs, mem_bytes, cores))
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn sample_at(
     etc_dir: &Path,
     cgroup_root: &Path,
@@ -102,10 +95,7 @@ fn sample_at(
         return None;
     }
     let id = parse_id(&read_small(&etc_dir.join(format!("redroid-{slot}.id"))).ok()?)?;
-    [
-        cgroup_root.join("system.slice").join(format!("docker-{id}.scope")),
-        cgroup_root.join("docker").join(&id),
-    ]
+    dirs(cgroup_root, &id)
     .into_iter()
     .find_map(|dir| sample_dir(&dir, fallback_cores))
     .map(|(cpu_secs, mem_bytes, cores)| (id, cpu_secs, mem_bytes, cores))
@@ -126,8 +116,7 @@ mod tests {
                 std::process::id(),
                 SEQ.fetch_add(1, Ordering::Relaxed)
             ));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
+            fs::create_dir(&dir).unwrap();
             Self(dir)
         }
     }

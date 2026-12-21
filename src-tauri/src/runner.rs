@@ -6140,7 +6140,6 @@ mod tests {
     }
 
     // 真实经过连接池 + SSE + 主 Agent 重试，不访问模型服务，不向设备派发任何操作。
-    #[cfg(windows)]
     #[test]
     fn 本地流式截断丢弃残缺动作并扩容重试() {
         use std::io::{BufRead, BufReader, Read, Write};
