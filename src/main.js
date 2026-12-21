@@ -3240,8 +3240,8 @@ function focusSink(x, y) {
   if (document.activeElement === k && stageIme.active()) k.blur();
   k.style.left = Math.max(0, Math.min(x, innerWidth - 4)) + 'px';
   k.style.top = Math.max(0, Math.min(y, innerHeight - 22)) + 'px';
-  sinkLink = liveStage();
   try { k.focus({ preventScroll: true }); } catch (e) { k.focus(); }
+  sinkLink = liveStage();
 }
 
 const stageIme = (function bindInputBridge() {
@@ -3280,10 +3280,16 @@ const stageIme = (function bindInputBridge() {
     k.value = '';
     commit = { link:sinkLink, text, timer:setTimeout(flushCommit, 0) };
   });
-  k.addEventListener('keydown', (e) => {
+  function stageKey(e) {
     flushCommit();
     const link = sinkLink === liveStage() ? sinkLink : null;
-    if (!link) return;
+    if (!link || link.readonly) return;
+    // Web 投屏先聚焦画布。让浏览器把首个字符及后续组词交给输入框。
+    if (e.currentTarget !== k && !uhidOn && (imeKey(e) || e.key === 'Dead' ||
+        (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey))) {
+      focusSink(lastX, lastY);
+      return;
+    }
 
     /* UHID 模式：所有按键都走虚拟键盘，这样输入法当它是物理键盘。
        Ctrl+V 例外——那条继续走宿主剪贴板粘贴。 */
@@ -3315,7 +3321,8 @@ const stageIme = (function bindInputBridge() {
     e.preventDefault();
     invoke('sc_key', { ...streamArgs(link), code, shift: e.shiftKey })
       .catch(err => inputFailed(link, '发送按键失败，请检查投屏连接', err));
-  });
+  }
+  k.addEventListener('keydown', stageKey);
 
   k.addEventListener('input', e => {
     if (ime.active() || e.isComposing) return;
@@ -3328,13 +3335,32 @@ const stageIme = (function bindInputBridge() {
     sendText(sinkLink, text);
   });
 
-  k.addEventListener('paste', e => {
-    if (ime.active()) return;
+  function stagePaste(e) {
+    if (ime.active() || !sinkLink || sinkLink.readonly || sinkLink !== liveStage()) return;
     e.preventDefault();
     flushCommit();
     k.value = '';
     sendText(sinkLink, (e.clipboardData || window.clipboardData).getData('text'), true);
-  });
+  }
+  k.addEventListener('paste', stagePaste);
+
+  let lastX, lastY;
+  if (IS_WEB_MODE) {
+    const cv = $('screenCanvas');
+    cv.tabIndex = -1;
+    cv.addEventListener('keydown', stageKey);
+    cv.addEventListener('paste', stagePaste);
+    cv.addEventListener('blur', resetSink);
+  }
+  ime.focus = e => {
+    lastX = e.clientX;
+    lastY = e.clientY;
+    // 纯触屏仍需要点击直接唤起软键盘。
+    if (!IS_WEB_MODE || (e.pointerType === 'touch' && matchMedia('(pointer: coarse)').matches))
+      return focusSink(lastX, lastY);
+    $('screenCanvas').focus({preventScroll:true});
+    sinkLink = liveStage();
+  };
 
   function resetSink() {
     if (commit) clearTimeout(commit.timer);
@@ -3963,7 +3989,7 @@ function setupInput() {
     if (!link || link.readonly || pointerStart) return;
     noteStageUserInput(link.serial);
     try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-    focusSink(e.clientX, e.clientY); // 让键盘/粘贴落到设备上（canvas 自己收不到这些事件）
+    stageIme.focus(e);
     _cvRect = null;              // 手势开始时重算一次，可能是刚拖过分隔条/缩放窗口
     lastPointerAt = performance.now();
     lastPktAt = performance.now();

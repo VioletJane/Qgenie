@@ -66,6 +66,44 @@ const path = require('node:path');
       document.dispatchEvent(new Event('visibilitychange'));
     });
     assert.ok(await page.evaluate(()=>!stageLink.webPaused && !!streamWs));
+    await page.evaluate(()=>{
+      canvasOn(true);
+      $('placeholder').classList.add('hide');
+      uhidOn=false;
+      window.tapCanvas=()=>{
+        for (const type of ['pointerdown','pointerup'])
+          $('screenCanvas').dispatchEvent(new PointerEvent(type,{pointerId:1,clientX:200,clientY:200,button:0,pointerType:'mouse'}));
+      };
+      tapCanvas();
+    });
+    const focus=()=>page.evaluate(()=>document.activeElement.id);
+    assert.equal(await focus(),'screenCanvas');
+    const sent=cmd=>page.waitForRequest(r=>r.url().endsWith('/invoke/'+cmd)).then(r=>r.postDataJSON());
+    const arrow=sent('sc_key');
+    await page.keyboard.press('ArrowDown');
+    await arrow;
+    assert.equal(await focus(),'screenCanvas');
+    const paste=sent('sc_clipboard');
+    await page.evaluate(()=>{
+      const dt=new DataTransfer();
+      dt.setData('text/plain','粘贴');
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,cancelable:true}));
+    });
+    assert.equal((await paste).text,'粘贴');
+    const first=sent('sc_text');
+    await page.keyboard.press('a');
+    assert.equal(await focus(),'kbdSink');
+    assert.equal((await first).text,'a');
+    const cdp=await page.context().newCDPSession(page);
+    const chinese=sent('sc_clipboard');
+    await cdp.send('Input.imeSetComposition',{text:'ni',selectionStart:2,selectionEnd:2});
+    await cdp.send('Input.insertText',{text:'你'});
+    assert.equal((await chinese).text,'你');
+    await page.evaluate(()=>tapCanvas());
+    assert.equal(await focus(),'screenCanvas');
+    await page.evaluate(()=>{ stageLink={...stageLink,streamId:31}; });
+    await page.keyboard.press('b');
+    assert.equal(await focus(),'screenCanvas');
     await page.evaluate(()=>{clearStreamTimers(stageLink);stopScPoll();scMode=false;stageLink=null;delete running.Android});
     await page.waitForTimeout(1600);
     assert.equal(minimized,0);
