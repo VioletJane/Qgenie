@@ -27,6 +27,7 @@ const assert = require('node:assert/strict');
           if (cmd === 'agent_state') return {key:args.avd,task_id:7,revision:1,running:false};
           if (cmd === 'stream_ws_info') return {port:12345,token:'mock'};
           if (cmd === 'stream_alive') return true;
+          if (cmd === 'device_health') return window.mockHealth || {};
           if (cmd === 'preview_once') {
             const cv=document.createElement('canvas');cv.width=300;cv.height=620;
             return cv.toDataURL();
@@ -184,6 +185,23 @@ const assert = require('node:assert/strict');
       } finally {window.setTimeout=later;}
       await mounting;
       check(!uhidOn,'迟到的键盘挂载不能激活新设备');
+      window.fallback = false;
+      await attach(selected,'manual');
+      const held = stageLink, count = () => calls.filter(c => c.cmd === 'start_stream').length;
+      const before = count();
+      window.mockHealth = {state:'unresponsive',generation:0};
+      await checkHealth(senseTarget());
+      recoverStream(held,'模拟连接断开');
+      check(held.healthPaused && held.readonly && !held.retryTimer,'无响应期间停止输入和重试');
+      window.mockHealth = {state:'recovering',generation:1};
+      await checkHealth(senseTarget());
+      check(count()===before,'恢复中不抢跑');
+      window.mockHealth = {state:'online',generation:1};
+      await checkHealth(senseTarget());
+      await tick();
+      await checkHealth(senseTarget());
+      check(count()===before+1,'系统恢复只重连一次');
+      await detach();
     });
     assert.deepEqual(errors,[]);
 

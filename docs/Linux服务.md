@@ -58,7 +58,7 @@ sudo qgenie-redroid status 1
 sudo qgenie-redroid stop 1
 ```
 
-start 首次执行时自动拉取、创建和启动，也可用 pull 或 create 分步准备。支持编号 1 到 8，端口为 15554 加编号，仅发布到 IPv4 回环地址。每个实例单独使用 qgenie-redroid-编号-data 卷，停止不删除数据。Android 使用 720×1280、320 dpi、软件渲染，限制 1.5 CPU、1536 MiB 内存。小内存服务器建议先开一个。手动停止后不会随 Docker 重启自动打开。
+start 首次执行时自动拉取、创建和启动，也可用 pull 或 create 分步准备。支持编号 1 到 8，端口为 15554 加编号，仅发布到 IPv4 回环地址。每个实例单独使用 qgenie-redroid-编号-data 卷，停止不删除数据。Android 使用 720×1280、320 dpi、软件渲染，新建时限制 1.5 CPU、2 GiB 内存和额外 1 GiB Swap。已有容器可用 `sudo docker update --memory 2g --memory-swap 3g qgenie-redroid-1` 在线调整。Android 12 在小内存实例上可用 `sudo docker exec qgenie-redroid-1 device_config put activity_manager max_cached_processes 12` 限制缓存进程数量，恢复默认用 `device_config delete activity_manager max_cached_processes`。监控同时展示含缓存的总量、扣除文件缓存后的估算值和 Swap。内存压力提示结合工作集比例、Swap 使用率和最近 10 秒的完全阻塞时间占比。健康探测随当前页面刷新，状态变化记入 logs/cast.jsonl，设备无响应时暂停自动重连，不自动重启容器。小内存服务器建议先开一个。手动停止后不会随 Docker 重启自动打开。
 
 ## 常驻服务
 

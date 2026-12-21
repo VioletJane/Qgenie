@@ -5,11 +5,45 @@ pub(crate) fn sample(slot: u8) -> Option<(String, f64, u64, f64)> {
     sample_at(Path::new("/etc/qgenie"), Path::new("/sys/fs/cgroup"), slot, host_cores)
 }
 
-pub(crate) fn memory_limit(id: &str) -> Option<u64> {
-    let id = parse_id(id)?;
-    dirs(Path::new("/sys/fs/cgroup"), &id).into_iter().find_map(|dir| {
-        parse_u64(read_small(&dir.join("memory.max")).ok()?.trim_ascii()).filter(|n| *n > 0)
-    })
+pub(crate) fn memory(sample: &(String, f64, u64, f64)) -> Option<serde_json::Value> {
+    let (id, _, bytes, _) = sample;
+    let bytes = *bytes;
+    let dir = dirs(Path::new("/sys/fs/cgroup"), id).into_iter().find(|p| p.is_dir())?;
+    let read = |name: &str| read_small(&dir.join(name)).ok();
+    let number = |name: &str| parse_u64(read(name)?.trim_ascii());
+    let limit = number("memory.max").filter(|&n| n > 0)?;
+    let stat = read("memory.stat")?;
+    let field = |k: &str| stat.lines().find_map(|l| parse_u64(l.strip_prefix(k)?));
+    // Shmem is included in file but cannot simply be discarded like a clean page.
+    let cache = field("file ")?.saturating_sub(field("shmem ")?).min(bytes);
+    let swap = number("memory.swap.current");
+    let wait = read("memory.pressure").and_then(|p| p.lines()
+        .find_map(|l| l.strip_prefix("full avg10=")?.split_whitespace().next()?.parse::<f64>().ok()));
+    let ratio = bytes.saturating_sub(cache) as f64 / limit as f64;
+    let swap_ratio = swap.zip(number("memory.swap.max")).filter(|(_, n)| *n > 0)
+        .map_or(0., |(s,n)| s as f64 / n as f64);
+    let pressure = classify(ratio, swap_ratio, wait.unwrap_or_default());
+    let mib = |n: u64| n / 1048576;
+    Some(serde_json::json!({
+        "pressure":pressure, "mem_total_gb":limit as f64 / 1073741824.,
+        "cache_mb":mib(cache), "working_mb":mib(bytes-cache), "swap_mb":swap.map(mib),
+        "stall_pct":wait, "oom_kills":read("memory.events").and_then(|s| s.lines()
+            .find_map(|l| parse_u64(l.strip_prefix("oom_kill ")?)))
+    }))
+}
+
+fn classify(ratio: f64, swap: f64, wait: f64) -> &'static str {
+    if wait >= 10. || ratio >= 0.95 || (ratio >= 0.85 && swap >= 0.9) { "critical" }
+    else if ratio >= 0.82 || wait >= 2. { "warning" }
+    else { "normal" }
+}
+
+#[test]
+fn cache_alone_is_not_pressure() {
+    assert_eq!(classify(0.4, 0.95, 0.), "normal");
+    assert_eq!(classify(0.4, 0., 3.), "warning");
+    assert_eq!(classify(0.89, 0.99, 0.), "critical");
+    assert_eq!(classify(0.6, 0., 12.), "critical");
 }
 
 fn dirs(root: &Path, id: &str) -> [std::path::PathBuf; 2] {

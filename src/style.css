@@ -935,7 +935,10 @@ html[data-theme="light"] .agent-input-hint.flash{
 .btn-ghost:hover{background:var(--card);color:var(--text);}
 
 /* ================= 占用监控 ================= */
-#monWin{width:460px;}
+#monWin{width:min(460px,96vw);}
+#monMemory,#monWarning{font-size:var(--fs-note);line-height:1.6;margin:8px 0;color:var(--text);}
+#monMemory{opacity:.75;}
+#monWarning{border-left:2px solid #d99436;padding-left:9px;}
 .mon-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0 14px;}
 .mon-card{
   padding:10px 12px;

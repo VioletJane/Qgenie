@@ -38,7 +38,7 @@ case "$1" in
         if [ "$state" = absent ]; then
             docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image" >&2
             id=$(docker create --name "$name" --label "io.qgenie.instance=$name" \
-              --privileged --memory=1536m --memory-swap=2048m --cpus=1.5 --pids-limit=1536 \
+              --privileged --memory=2048m --memory-swap=3072m --cpus=1.5 --pids-limit=1536 \
               --log-opt max-size=8m --log-opt max-file=2 --restart unless-stopped \
               -v "$name-data:/data" -p "127.0.0.1:$port:5555" "$image" \
               androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest \

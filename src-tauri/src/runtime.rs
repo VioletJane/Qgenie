@@ -1401,20 +1401,15 @@ fn handle(
             check_device_scope(grants,"device.read",&s)?;
             device()?.installed_build(&s,params["package"].as_str().unwrap_or_default()).map_err(|e|dev_err(method,e))
         }
-        "device.foreground" => {
+        "device.foreground" | "device.elements" | "device.metrics" => {
             let s = need_serial(&params)?;
             check_device_scope(grants, "device.read", &s)?;
-            device()?.foreground(&s).map_err(|e| dev_err(method, e))
-        }
-        "device.elements" => {
-            let s = need_serial(&params)?;
-            check_device_scope(grants, "device.read", &s)?;
-            device()?.elements(&s).map_err(|e| dev_err(method, e))
-        }
-        "device.metrics" => {
-            let s = need_serial(&params)?;
-            check_device_scope(grants, "device.read", &s)?;
-            device()?.metrics(&s).map_err(|e| dev_err(method, e))
+            let dev = device()?;
+            crate::read_backoff::run(plugin, &s, method, || match method {
+                "device.foreground" => dev.foreground(&s),
+                "device.elements" => dev.elements(&s),
+                _ => dev.metrics(&s),
+            }).map_err(|e| dev_err(method, e))
         }
         "device.idle" => {
             let s = params

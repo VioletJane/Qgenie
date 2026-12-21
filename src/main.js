@@ -201,24 +201,45 @@ function pluginAssetUrl(id, entry) {
   return 'http://qgenieplug.localhost/' + id + '/' + clean;
 }
 
+// Only coalesce bounded reads. Never replay actions or cut off long-running jobs.
+const readTimeouts = new Map(Object.entries({
+  redroid_status:5000, stream_alive:4500, device_health:6000, ui_status:8000,
+  usage:6000, list_devices:7000, list_avds:12000, agent_state:12000,
+}));
+const pendingReads = new Map();
+function webInvoke(cmd,args,signal) {
+  return fetch('/api/invoke/' + encodeURIComponent(cmd), {
+    method: 'POST', signal,
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(args || {}),
+  }).then(async (res) => {
+    if (res.status === 401) {
+      showWebAuthGate('登录已失效，请重新输入访问令牌');
+      throw new Error('未登录或访问令牌已失效');
+    }
+    const j = await res.json().catch(() => ({ ok: false, error: '服务返回非 JSON 响应' }));
+    if (!j || j.ok !== true) throw new Error((j && j.error) || ('请求失败：' + cmd));
+    return j.data;
+  });
+}
 function invoke(cmd, args) {
   if (CHANNEL === 'tauri') return TAURI.core.invoke(cmd, args || {});
   if (CHANNEL === 'internals') return INTERNALS.invoke(cmd, args || {}, {});
   if (CHANNEL === 'web') {
-    return fetch('/api/invoke/' + encodeURIComponent(cmd), {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(args || {}),
-    }).then(async (res) => {
-      if (res.status === 401) {
-        showWebAuthGate('登录已失效，请重新输入访问令牌');
-        throw new Error('未登录或访问令牌已失效');
-      }
-      const j = await res.json().catch(() => ({ ok: false, error: '服务返回非 JSON 响应' }));
-      if (!j || j.ok !== true) throw new Error((j && j.error) || ('请求失败：' + cmd));
-      return j.data;
-    });
+    const timeout = readTimeouts.get(cmd);
+    if (!timeout) return webInvoke(cmd,args);
+    const key = cmd + JSON.stringify(args || {});
+    if (pendingReads.has(key)) return pendingReads.get(key);
+    if (pendingReads.size >= 12) return Promise.reject(new Error('读取繁忙，请稍后重试'));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeout);
+    const req = webInvoke(cmd,args,ctrl.signal).catch(error => {
+      if (ctrl.signal.aborted) throw new Error('读取超时，请重试');
+      throw error;
+    }).finally(() => { clearTimeout(timer); pendingReads.delete(key); });
+    pendingReads.set(key,req);
+    return req;
   }
   return Promise.reject(new Error('没有可用的 IPC 通道'));
 }
@@ -1120,6 +1141,7 @@ function setupDecoder(codec) {
         frame.close();
       }
       if (!link.firstFrame && streamWs && !link.retryTimer) markStreamReady(link);
+      link.decodedAt = performance.now();
       frames++;
       if (PROBE_COPY) _ct.cb.push(performance.now() - _tc0);
       if (PERF_ON) _pf.dec.push(_nowEpoch());
@@ -4045,7 +4067,7 @@ let refreshSeq = 0, appliedRefresh = 0;
 async function refresh(light) {
   const seq = ++refreshSeq;
   let found;
-  try { found = await invoke('list_devices'); } catch (e) { found = []; }
+  try { found = await invoke('list_devices'); } catch (e) { return; }
   if (!light) {
     try {
       const list = await invoke('list_avds');
@@ -4053,7 +4075,6 @@ async function refresh(light) {
     } catch (e) {
       if (seq < appliedRefresh) return;
       if (avds.length === 0) $('footInfo').textContent = String(e);
-      avds = [];
     }
   }
 
@@ -5148,7 +5169,7 @@ $('castRefresh').onclick=async()=>{
 };
 
 function markStreamReady(link) {
-  if (liveStage() !== link || link.retryTimer || link.firstFrame) return;
+  if (liveStage() !== link || link.healthPaused || link.retryTimer || link.firstFrame) return;
   canvasOn(true);
   link.cycle.hasImage=true;
   link.readonly=link.configReadonly ?? link.readonly;
@@ -5184,7 +5205,7 @@ function openVideoChannel(link) {
   startScPoll();
 }
 function recoverStream(link, reason, wsOnly = false) {
-  if (!ownsStage(link) || !link.cycle || link.cycle.exhausted) return;
+  if (!ownsStage(link) || link.healthPaused || !link.cycle || link.cycle.exhausted) return;
   if (link.retryTimer) {
     // WebSocket 先关闭、随后收到同一条流的 EOF，只升级修复范围。
     if (!wsOnly) link.wsOnly = false;
@@ -5267,7 +5288,7 @@ async function attach(name, why) {
           .then((o) => {
             if (!o || !ownsStage(link)) return;
             link.configReadonly = !!o.readonly;
-            link.readonly = !!link.retryTimer || (keep && !link.firstFrame) || link.configReadonly;
+            link.readonly = !!link.healthPaused || !!link.retryTimer || (keep && !link.firstFrame) || link.configReadonly;
             showTouch = !!o.show_touches;
             scSetCur = Object.assign({
               auto: false,
@@ -6239,7 +6260,15 @@ function showQuit(names) {
       if (typeof min === 'boolean') onWindowMinimizedChange(min);
     } catch (e) { /* ignore */ }
     const link = liveStage();
-    if (!link || link.webPaused) return;
+    if (!link || link.webPaused || link.healthPaused || link.retryTimer) return;
+    // A static screen is normal. Only repair a decoder when packets keep arriving.
+    const now = performance.now();
+    if (link.firstFrame && link.decodedAt && now - link.decodedAt > 10000 &&
+        lastPktAt > link.decodedAt + 5000 && now - lastPktAt < 2500 && lastPktAt > lastPointerAt + 100) {
+      link.decodedAt = 0;
+      recoverStream(link,'视频持续到达但解码无输出',true);
+      return;
+    }
     try {
       const ok = await invoke('stream_alive', streamArgs(link));
       if (liveStage() === link && ok === false) onScLost('后端报告流已停止');
@@ -6465,6 +6494,10 @@ function openRedroid(inst) {
       const online = running[name] === data.address;
       state.textContent = !data.listening ? 'ADB 端口未就绪' : online ? 'ADB 已连接' : '可以尝试连接';
       link.textContent = online ? '断开连接' : '连接实例';
+      if (online) invoke('device_health',{serial:data.address}).then(h => {
+        if (box.open && ticket === seq && current() && running[name] === data.address && h?.state)
+          state.textContent = healthText[h.state] || memoryWarning(h.memory?.pressure) || '设备在线';
+      }).catch(() => {});
       link.disabled = !!(booting[name] || stopping[name]);
       link.onclick = () => {
         if (!current() || Boolean(running[name]) !== online) return update();
@@ -7354,6 +7387,9 @@ function openMonitor(name) {
   startMon();
 }
 
+function memoryWarning(level) {
+  return level === 'critical' ? '内存压力过高，建议暂停重负载操作' : level === 'warning' ? '内存压力较高' : '';
+}
 function paintMonitor(u = {}) {
   const label = { device: '设备', qemu: '模拟器进程', container: '容器' }[u.source];
   $('monSub').textContent = '· ' + monName + (label ? ' · ' + label : '');
@@ -7362,6 +7398,13 @@ function paintMonitor(u = {}) {
     setCard('m' + key, 'b' + key, valid ? value.toFixed(digits) : '—',
       valid ? unit : '', valid && max > 0 ? value : 0, max);
   };
+  const warning = memoryWarning(u.pressure);
+  $('monWarning').hidden = !warning;
+  $('monWarning').textContent = warning;
+  const parts = [['工作集约',u.working_mb], ['文件缓存',u.cache_mb], ['Swap',u.swap_mb]];
+  const detail = parts.filter(([,n]) => Number.isFinite(n)).map(([label,n]) => label + ' ' + n + ' MiB');
+  $('monMemory').hidden = !detail.length;
+  $('monMemory').textContent = detail.join(' · ');
   metric('Cpu', u.cpu_pct, 0, '%', 100);
   metric('Mem', u.mem_gb, 1, 'GB', u.mem_total_gb);
   metric('Disk', u.disk_gb, 1, 'GB', u.disk_total_gb);
@@ -7618,16 +7661,53 @@ function senseTarget() {
   const key = currentKey(), serial = currentSerial(), version = viewVersion;
   return {key, serial, current: () => version === viewVersion && key === currentKey() && serial === currentSerial()};
 }
+const healthText = { busy:'设备繁忙', unresponsive:'系统无响应', recovering:'系统恢复中' };
+async function checkHealth(target) {
+  const link = ownsStage(stageLink) ? stageLink : null;
+  if (!IS_WEB_MODE && link?.firstFrame && performance.now() - lastPktAt < 8000 && !link.healthPaused) return;
+  const h = await invoke('device_health', {serial:target.serial}).catch(() => null);
+  if (!h?.state || !link || !target.current() || !ownsStage(link)) return h;
+  if (h.state === 'unresponsive' || h.state === 'recovering') {
+    if (!link.healthPaused) {
+      link.healthPaused = true;
+      link.readonly = true;
+      cancelGesture();
+      clearStreamTimers(link);
+      $('stagebar').inert = true;
+      castEvent(link,'health_pause',{state:h.state});
+    }
+  } else if (h.state === 'online' && (link.healthPaused ||
+      (link.healthGeneration != null && link.healthGeneration !== h.generation))) {
+    if (attaching[link.name] || link.webPaused) return h;
+    link.healthPaused = false;
+    castEvent(link,'health_resume');
+    attach(link.name, 'health');
+  }
+  link.healthGeneration = h.generation;
+  return h;
+}
+let senseReading;
 async function refreshSense() {
   const target = senseTarget();
   if (senseOwner && !senseOwner.current()) sensePanel.close();
   if (!target.serial) return syncIdleHints();
-  if (senseBusy.has(target.serial)) return;
+  if (senseBusy.has(target.serial) || senseReading?.current()) return;
+  senseReading = target;
   const seq = ++senseSeq;
   try {
+    if (IS_WEB_MODE && document.hidden) return;
+    const health = await checkHealth(target);
+    if (!target.current() || seq !== senseSeq) return;
+    if (healthText[health?.state]) {
+      senseLabel(healthText[health.state], health.state === 'unresponsive' ? 'dead' : 'slow');
+      return;
+    }
+    const warning = memoryWarning(health?.memory?.pressure);
     const s = await invoke('ui_status', {serial:target.serial});
     if (!target.current() || seq !== senseSeq || s?.busy) return;
-    if (helperUpdateAvailable(s)) {
+    if (warning) {
+      senseLabel(warning.split('，')[0], 'slow');
+    } else if (helperUpdateAvailable(s)) {
       senseLabel((s.socket ? '增强感知' : '基础感知') + ' · 可更新', 'slow');
     } else if (s?.socket) {
       senseLabel('增强感知' + (s.nodes ? ' · ' + s.nodes + ' 节点' : ''), 'ok');
@@ -7642,6 +7722,8 @@ async function refreshSense() {
     }
   } catch (_) {
     if (target.current() && seq === senseSeq) senseLabel('感知不可用', 'dead');
+  } finally {
+    if (senseReading === target) senseReading = null;
   }
 }
 

@@ -26,9 +26,11 @@ impl Tracker {
                 ((st, msg, self.generation), ttl)
             }
             Sample::Healthy(pid) => {
-                let pid_changed = self.pid.is_some_and(|old| old != pid);
+                let pid_changed = pid != 0 && self.pid.is_some_and(|old| old != pid);
                 let recovering = self.was_unresponsive || pid_changed;
-                (self.pid, self.failures, self.was_unresponsive) = (Some(pid), 0, false);
+                if pid != 0 { self.pid = Some(pid); }
+                self.failures = 0;
+                self.was_unresponsive = false;
                 let (st, msg) = if recovering {
                     self.generation += 1;
                     ("recovering", if pid_changed { "系统服务已重启恢复" } else { "系统框架刚恢复响应" })
@@ -107,7 +109,10 @@ fn parse_output(stdout: &[u8], ok: bool) -> Sample {
     let Some((pid_part, user_part)) = text.split_once("__QG_H__") else { return Sample::Fault("系统服务未响应"); };
     let pid = pid_part.split_whitespace().next().and_then(|s| s.parse::<u32>().ok()).filter(|&p| p > 0);
     let user_ok = ok && user_part.lines().map(str::trim).find(|l| !l.is_empty()).and_then(|l| l.parse::<u32>().ok()).is_some();
-    match (pid, user_ok) { (Some(p), true) => Sample::Healthy(p), (Some(_), false) => Sample::Fault("系统服务暂未就绪"), (None, _) => Sample::Fault("系统服务未运行") }
+    // Some Android builds hide system PIDs from shell. A valid user still proves responsiveness.
+    if user_ok { Sample::Healthy(pid.unwrap_or(0)) }
+    else if pid.is_some() { Sample::Fault("系统服务暂未就绪") }
+    else { Sample::Fault("系统服务未运行") }
 }
 
 pub(crate) fn check(adb: &str, serial: &str) -> Result<Value, String> {
@@ -118,6 +123,9 @@ pub(crate) fn check(adb: &str, serial: &str) -> Result<Value, String> {
         let mut cmd = crate::host::background(adb);
         cmd.args(["-s", serial, "shell", PROBE_SH]);
         match crate::ui::Budget::default().cap(2200).output_with_status(&mut cmd) {
+            Ok(out) if !out.status.success() && ["Permission Denial", "not found", "Unknown command", "SecurityException"]
+                .iter().any(|msg| String::from_utf8_lossy(&out.stderr).contains(msg)
+                    || String::from_utf8_lossy(&out.stdout).contains(msg)) => Err("系统不支持当前健康探测".into()),
             Ok(out) => Ok(parse_output(&out.stdout, out.status.success())),
             Err(e) if e.contains("超时") || e.contains("中断") || e.contains("超过") => Ok(Sample::Fault("系统响应超时")),
             Err(e) => Err(e),
@@ -134,7 +142,7 @@ mod tests {
     fn 状态转移_退避与输出解析() {
         assert_eq!(parse_output(b"1420\r\n__QG_H__\r\n0\r\n", true), Sample::Healthy(1420));
         assert_eq!(parse_output(b"1420\n__QG_H__\n-10000\n", true), Sample::Fault("系统服务暂未就绪"));
-        assert_eq!(parse_output(b"\n__QG_H__\n0\n", true), Sample::Fault("系统服务未运行"));
+        assert_eq!(parse_output(b"\n__QG_H__\n0\n", true), Sample::Healthy(0));
         let mut t = Tracker::default();
         assert_eq!((t.step(Sample::Healthy(100)).0, t.step(Sample::Fault("系统响应超时")).0 .0, t.step(Sample::Healthy(100)).0 .2), (("online", "系统运行正常", 0), "busy", 0));
         let ((_, d1), (s2, d2)) = (t.step(Sample::Fault("系统响应超时")), t.step(Sample::Fault("系统响应超时")));

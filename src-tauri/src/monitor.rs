@@ -7,10 +7,13 @@ pub(crate) struct Usage {
     source: &'static str,
     cpu_pct: Option<f64>,
     mem_gb: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     mem_total_gb: Option<f64>,
     disk_gb: Option<f64>,
     disk_total_gb: Option<f64>,
     fps: Option<u32>,
+    #[serde(flatten)]
+    memory: Option<serde_json::Value>,
 }
 
 pub(crate) struct Baseline {
@@ -43,6 +46,44 @@ impl Sample {
     }
 }
 
+// Report transitions only. Never keep screen content or a background polling thread.
+pub(crate) fn annotate_health(serial: &str, result: &mut serde_json::Value, adb: &str, hub: &ui::UiHub) {
+    #[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
+    if let Some(slot) = crate::service::configured().unwrap_or_default().into_iter()
+        .find(|slot| serial == format!("127.0.0.1:{}", 15554 + slot))
+    {
+        result["memory"] = crate::container_usage::sample(slot as u8).as_ref()
+            .and_then(crate::container_usage::memory).unwrap_or_default();
+    }
+    type Last = (String, u64, String, u64);
+    static LAST: std::sync::LazyLock<Mutex<HashMap<String, Last>>> = std::sync::LazyLock::new(Default::default);
+    let next = (
+        result["state"].as_str().unwrap_or_default().to_owned(),
+        result["generation"].as_u64().unwrap_or_default(),
+        result["memory"]["pressure"].as_str().unwrap_or_default().to_owned(),
+        result["memory"]["oom_kills"].as_u64().unwrap_or_default(),
+    );
+    let old = {
+        let mut map = LAST.lock().unwrap();
+        if map.get(serial) == Some(&next) { return; }
+        if map.len() >= 128 && !map.contains_key(serial) { map.clear(); }
+        map.insert(serial.to_owned(), next.clone())
+    };
+    if old.is_some() || next.0 != "online" || matches!(next.2.as_str(),"warning"|"critical") {
+        crate::cast_log::event("device_health", serde_json::json!({"serial":serial,"sample":result}));
+    }
+    if old.is_some_and(|prev| next.1 > prev.1) {
+        crate::read_backoff::clear(serial);
+        access_reset(adb, serial, hub);
+    }
+}
+
+fn access_reset(adb: &str, serial: &str, hub: &ui::UiHub) {
+    crate::access::forget(adb, serial);
+    hub.latest.lock().unwrap().remove(serial);
+    ui::close_forwards(Some(serial));
+}
+
 fn disk(line: &str) -> Option<(f64, f64)> {
     let mut cols = line.split_whitespace();
     let total = cols.nth(1)?.parse::<u64>().ok()?;
@@ -73,9 +114,7 @@ pub(crate) fn collect(sdk: &avd::SdkPaths, procs: &Mutex<HashMap<String, Child>>
     {
         usage.source = "container";
         native = crate::container_usage::sample(slot as u8);
-        usage.mem_total_gb = native.as_ref()
-            .and_then(|s| crate::container_usage::memory_limit(&s.0))
-            .map(|bytes| bytes as f64 / 1073741824.);
+        usage.memory = native.as_ref().and_then(crate::container_usage::memory);
     }
 
     let at = Instant::now();

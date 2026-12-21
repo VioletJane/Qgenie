@@ -2,6 +2,8 @@
 #![cfg_attr(not(feature="desktop"), allow(dead_code))]
 mod bridge;
 mod monitor;
+mod device_health;
+mod read_backoff;
 #[cfg(all(target_os="linux",feature="server",not(feature="desktop")))]
 mod container_usage;
 #[cfg(all(feature="server",not(feature="desktop")))]
@@ -805,6 +807,20 @@ async fn device_screen_power(
     })
     .join()
     .map_err(|_| "切换屏幕状态线程异常".to_string())?
+}
+
+#[cfg_attr(feature="desktop", tauri::command)]
+async fn device_health(state: State<'_, AppState>, serial: String) -> Result<serde_json::Value, String> {
+    let sdk = state.sdk.lock().unwrap().clone().ok_or("未找到 Android SDK")?;
+    let hub = state.ui.clone();
+    crate::bridge::async_runtime::spawn_blocking(move || {
+        if serial.is_empty() || !avd::list_devices(&sdk)?.iter().any(|d| d.serial == serial && d.state == "device") {
+            return Err("设备未在线".into());
+        }
+        let mut result = device_health::check(&sdk.adb, &serial)?;
+        monitor::annotate_health(&serial, &mut result, &sdk.adb, &hub);
+        Ok(result)
+    }).await.map_err(|_| "设备探测线程异常")?
 }
 
 #[cfg_attr(feature="desktop", tauri::command)]
@@ -2248,9 +2264,8 @@ impl crate::runtime::DeviceSvc for PluginDevices {
             .adb_path()
             .ok()
             .map(|adb| {
-                crate::host::background(adb)
-                    .args(["-s", serial, "get-state"])
-                    .output()
+                ui::Budget::default().cap(1200)
+                    .output_with_status(crate::host::background(adb).args(["-s", serial, "get-state"]))
                     .map(|o| {
                         o.status.success()
                             && String::from_utf8_lossy(&o.stdout).trim() == "device"
@@ -2272,7 +2287,8 @@ impl crate::runtime::DeviceSvc for PluginDevices {
     fn metrics(&self, serial: &str) -> Result<serde_json::Value, String> {
         let adb = self.adb_path()?;
         let script = "head -n 1 /proc/stat; echo __PL_MEM__; head -n 6 /proc/meminfo; echo __PL_BAT__; dumpsys battery";
-        let out = adb_run_quiet(&adb, serial, &["shell", script])?;
+        let out = ui::Budget::default().cap(2200)
+            .output_with_status(crate::host::background(&adb).args(["-s", serial, "shell", script]))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             return Err(if err.is_empty() {
@@ -6605,6 +6621,7 @@ pub(crate) fn dispatch_web_rpc(
             stop_stream(st, arg_req(&args, "serial", "")?, arg_req(&args, "streamId", "stream_id")?);
             Ok(serde_json::Value::Null)
         }
+        "device_health" => run_async(device_health(st, arg_req(&args, "serial", "")?)),
         "stream_alive" => to_val(stream_alive(
             st, arg_req(&args, "serial", "")?, arg_req(&args, "streamId", "stream_id")?,
         )),
@@ -7365,6 +7382,7 @@ pub fn desktop() {
             sc_meta,
             poll_audio,
             sc_acodec,
+            device_health,
             stream_alive,
             touch,
             scroll,
