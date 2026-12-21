@@ -6591,6 +6591,8 @@ async function rdSave(launch) {
     const args=old?{slot,name,id:old.id,spec}:{slot,name,image:image.id,spec,launch,
       helper:$('swCfgHelper').getAttribute('aria-checked')==='true',
       first_boot:{...cfgFbDraft,language:$('selCfgFbLang').value,timezone:$('selCfgFbTz').value}};
+    const bluetooth=$('rdBluetooth').getAttribute('aria-checked')==='true';
+    if(!old || bluetooth!==(old.bluetooth ?? true))args.bluetooth=bluetooth;
     await rdRun(old?'update':'create',args,warn);
     if(rdDraft===draft){
       closeConfig();
@@ -7109,6 +7111,7 @@ function setCfgKind(kind) {
 }
 
 toggleSwitch('swCfgHelper', () => {});
+toggleSwitch('rdBluetooth', () => {});
 function openConfig(mode, name, row) {
   imageView++;
   $('imgSelect').value = '';
@@ -7131,6 +7134,7 @@ function openConfig(mode, name, row) {
     $('rdCpu').value=String(row?.spec.cpu||1.5);
     $('rdFps').value=String(row?.spec.fps||30);
     $('rdFps').disabled=!!row;
+    setSwitch('rdBluetooth',row ? (row.bluetooth ?? true) : false);
     $('rdImages').replaceChildren();
     $('btnCreate').disabled=$('btnCreateOnly').disabled=rdBusy;
     $('rdBudget').textContent='';

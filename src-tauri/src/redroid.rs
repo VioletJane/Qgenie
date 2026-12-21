@@ -69,6 +69,9 @@ fn apply(sdk: Option<avd::SdkPaths>, req: &Value) -> Result<(), String> {
     let name = req["name"].as_str().ok_or("缺少名称")?.trim();
     if name.is_empty() { return Err("缺少名称".into()); }
     let mut op = json!({"action":action,"slot":slot,"id":req["id"],"spec":req["spec"],"image":req["image"]});
+    if let Some(value) = req.get("bluetooth") {
+        op["bluetooth"] = value.clone();
+    }
     if action == "create" {
         if !avd::valid_remote_name(name) || avd::find_remote(name).is_some() || avd::avd_exists(&sdk,name)
             || avd::remote_name_by_addr(&addr).is_some() { return Err("名称或实例编号已被占用，请刷新".into()); }
@@ -128,6 +131,7 @@ fn apply(sdk: Option<avd::SdkPaths>, req: &Value) -> Result<(), String> {
     if std::fs::read_to_string(marker).unwrap_or_default().trim()!=op["id"].as_str().unwrap() {
         return Err("容器已变化，取消初始化".into());
     }
+    sync_bluetooth(slot as u16, &op["id"])?;
     if dir.join("helper").is_file() {
         note("安装感知助手…");
         access::configure(&sdk.adb,&addr,access::Action::InstallAndEnable)?;
@@ -137,6 +141,10 @@ fn apply(sdk: Option<avd::SdkPaths>, req: &Value) -> Result<(), String> {
         preinstall::run_first_boot_setup(&sdk.adb,&addr,name,&dir,false,|s,_| note(s));
     }
     Ok(())
+}
+
+pub fn sync_bluetooth(slot: u16, id: &Value) -> Result<(), String> {
+    client::request(&json!({"action":"sync_bluetooth","slot":slot,"id":id}), |_| {}).map(|_| ())
 }
 
 fn init_dir(req:&Value) -> Result<std::path::PathBuf,String> {

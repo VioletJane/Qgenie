@@ -187,6 +187,14 @@ fn attach(sdk: &crate::avd::SdkPaths, slot:u16) {
         if let Ok(probe) = avd::probe_remote_device(&sdk.adb,&addr) {
             if avd::remote_name_by_addr(&addr).as_deref()==Some(&owner) {
                 avd::update_remote_probe(&owner,&probe);
+                #[cfg(target_os="linux")]
+                if crate::redroid_client::available() {
+                    if let Ok(id) = std::fs::read_to_string(format!("/etc/qgenie/redroid-{slot}.id")) {
+                        if let Err(e) = crate::redroid::sync_bluetooth(slot, &serde_json::json!(id.trim())) {
+                            eprintln!("ReDroid {slot}: {e}");
+                        }
+                    }
+                }
                 eprintln!("ReDroid {slot}: connected");
             }
             return;
