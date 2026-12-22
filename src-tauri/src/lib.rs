@@ -4866,6 +4866,18 @@ fn request_real_quit(app: &AppHandle) {
     }
 }
 
+#[cfg(feature="desktop")]
+struct TrayLabels(tauri::menu::MenuItem<tauri::Wry>, tauri::menu::MenuItem<tauri::Wry>);
+
+#[cfg(feature="desktop")]
+#[tauri::command]
+fn tray_language(app: AppHandle, english: bool) {
+    if let Some(labels) = app.try_state::<TrayLabels>() {
+        let _ = labels.0.set_text(if english { "Show Qgenie" } else { "显示 Qgenie" });
+        let _ = labels.1.set_text(if english { "Quit Qgenie" } else { "退出 Qgenie" });
+    }
+}
+
 /// 初始化原生系统托盘：左键点击快速恢复主窗，右键提供「显示 Qgenie / 退出 Qgenie」。
 #[cfg(feature="desktop")]
 fn setup_system_tray(app: &tauri::App) -> Result<(), String> {
@@ -4879,6 +4891,7 @@ fn setup_system_tray(app: &tauri::App) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let menu = Menu::with_items(app, &[&show_item, &sep, &quit_item]).map_err(|e| e.to_string())?;
 
+    app.manage(TrayLabels(show_item, quit_item));
     let mut builder = TrayIconBuilder::with_id("qgenie-tray")
         .tooltip("Qgenie")
         .menu(&menu)
@@ -7422,6 +7435,7 @@ pub fn desktop() {
         .invoke_handler(tauri::generate_handler![
             debug_log,
             app_ready,
+            tray_language,
             env_info,
             software_check,
             software_update,

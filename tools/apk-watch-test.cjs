@@ -62,7 +62,7 @@ async function settle(){await advance();await advance();}
 
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try{
-    const p=await browser.newPage({viewport:{width:1360,height:850}});
+    const p=await browser.newPage({locale:'zh-CN',viewport:{width:1360,height:850}});
     p.setDefaultTimeout(5000);
     const errors=[];p.on('pageerror',e=>errors.push(e.message));
     await p.route('http://qgenieplug.localhost/**',route=>route.fulfill({path:base+'ui.html'}));

@@ -29,7 +29,7 @@ fn main() {
         }
         std::fs::write(out.join("official.rs"),data+"]").unwrap();
     }
-    for file in ["index.html", "main.js", "style.css", "logo.png", "favicon.ico"] {
+    for file in ["index.html", "main.js", "locale.js", "en.js", "style.css", "logo.png", "favicon.ico"] {
         let path = if file == "favicon.ico" { "icons/icon.ico".into() } else { format!("../src/{file}") };
         println!("cargo:rerun-if-changed={path}");
         let bytes = std::fs::read(path).unwrap();

@@ -28,7 +28,7 @@ try {
     await new Promise(r=>setTimeout(r,100));
   assert.ok(logs.includes('Qgenie WebUI listening'),logs);
   assert.ok(!logs.includes(token));
-  for (const file of ['/','/style.css','/main.js','/logo.png','/favicon.ico']) {
+  for (const file of ['/','/style.css','/main.js','/locale.js','/en.js','/logo.png','/favicon.ico']) {
     const raw=await fetch(url+file,{headers:{'accept-encoding':'identity'}});
     assert.equal(raw.status,200);
     const body=Buffer.from(await raw.arrayBuffer());

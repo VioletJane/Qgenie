@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 (async () => {
   const browser = await chromium.launch({channel:'chrome',headless:true});
   try {
-    const p = await browser.newPage({viewport:{width:1280,height:850}});
+    const p = await browser.newPage({locale:'zh-CN',viewport:{width:1280,height:850}});
     const errors = [];
     p.on('pageerror',e=>errors.push(e.stack));
     await p.addInitScript(()=>{

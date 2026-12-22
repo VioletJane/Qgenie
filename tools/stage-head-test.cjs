@@ -8,7 +8,7 @@ const items = ['big-fat-fish','perf-hud','adb-terminal','apk-watch'].map(id => (
 (async () => {
   const browser = await chromium.launch({channel:'chrome',headless:true});
   try {
-    const p = await browser.newPage();
+    const p = await browser.newPage({locale:'zh-CN'});
     const errors = [];
     p.on('pageerror',e=>errors.push(e.message));
     p.setDefaultTimeout(3000);

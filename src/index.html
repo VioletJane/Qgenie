@@ -835,6 +835,17 @@
 
     <!-- ========== 外观 ========== -->
     <section class="pane" id="paneAppearance">
+      <div class="sec-t">语言</div>
+      <div class="s-card">
+        <div class="s-row" data-title="语言 language English 中文 自动 跟随系统">
+          <div class="grow"><label class="s-t" for="uiLanguage">界面语言</label></div>
+          <div class="s-ctl"><select id="uiLanguage">
+            <option value="auto">跟随系统</option>
+            <option value="zh" translate="no">简体中文</option>
+            <option value="en" translate="no">English</option>
+          </select></div>
+        </div>
+      </div>
       <div class="sec-t">主题</div>
       <div class="s-card">
         <div class="s-row" data-title="界面主题 浅色 深色 跟随系统">
@@ -1802,7 +1813,7 @@
           <div class="grow"><div class="s-t">配置文件路径</div><div class="s-sub s-path" id="mcpCfgPath">—</div></div>
         </div>
       </div>
-      <div class="s-hint">已连接的 MCP 工具会以 <code>mcp__服务名__工具名</code> 注入模型工具表。</div>
+      <div class="s-hint">已连接的 MCP 工具会以 <code class="ui-example">mcp__服务名__工具名</code> 注入模型工具表。</div>
     </section>
 
     <!-- ========== 技能（SKILL.md） ========== -->
@@ -1851,7 +1862,7 @@
           <div class="grow"><div class="s-t">自定义技能目录</div><div class="s-sub s-path" id="skillsDirPath">—</div></div>
         </div>
       </div>
-      <div class="s-hint">可直接将自定义应用技能或 Google <code>android-skills</code> 的 <code>&lt;名称&gt;/SKILL.md</code> 放入该目录，同名自动覆盖内置版本。</div>
+      <div class="s-hint">可直接将自定义应用技能或 Google <code>android-skills</code> 的 <code class="ui-example">&lt;名称&gt;/SKILL.md</code> 放入该目录，同名自动覆盖内置版本。</div>
 
       <div class="sec-t" style="margin-top:20px" id="skillExportSec">
         导出 Qgenie 操控技能到外部 AI 工具（<code>qgenie ctl</code> 热通道）
@@ -1914,7 +1925,7 @@
     </section>
 
     <!-- ========== 插件独立设置栏（启用声明了 surfaces.settings 的插件后动态接入） ========== -->
-    <section class="pane" id="paneWorkshop" aria-label="应用工坊">
+    <section class="pane" id="paneWorkshop" translate="no" aria-label="应用工坊">
       <div class="s-card" id="workKit"><div class="s-row" data-title="APK 开发环境 编译 JDK Gradle 自检">
         <div class="grow"><div class="s-t">APK 开发环境</div><div class="s-sub" id="devKitStatus">按需安装，完成后自动编译测试 APK</div></div>
         <button type="button" class="s-btn" id="devKit">准备环境</button>
@@ -2732,6 +2743,7 @@
   </form>
 </dialog>
 
+<script src="locale.js"></script>
 <script src="main.js"></script>
 </body>
 </html>

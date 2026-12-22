@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 (async () => {
   const browser = await chromium.launch({channel:'chrome', headless:true});
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({locale:'zh-CN'});
     const errors = [];
     page.on('pageerror', e => errors.push(e.stack));
     await page.addInitScript(() => {
@@ -206,7 +206,7 @@ const assert = require('node:assert/strict');
     assert.deepEqual(errors,[]);
 
     // 无 WebCodecs 的浏览器继续使用兼容预览，所有网络请求在本地拦截。
-    const web = await browser.newPage();
+    const web = await browser.newPage({locale:'zh-CN'});
     const calls = [];
     await web.addInitScript(() => {
       window.VideoDecoder = undefined;

@@ -6,6 +6,7 @@ const _RAW_CHANNEL = (TAURI && TAURI.core && typeof TAURI.core.invoke === 'funct
   ? 'tauri'
   : (INTERNALS && typeof INTERNALS.invoke === 'function' ? 'internals' : 'none');
 
+const uiText = value => window.qgText?.(value) ?? value;
 const IS_WEB_MODE = _RAW_CHANNEL === 'none'
   && typeof window !== 'undefined'
   && /^https?:$/i.test(location.protocol);
@@ -2070,7 +2071,7 @@ async function runDevAppAction(kind, btn) {
   const pkg = devCurPkg;
   if (!serial || !pkg || devAppActBusy) return;
   if (kind === 'clear') {
-    if (!confirm('确定清除「' + pkg + '」的全部本地数据与登录态？\n\n相当于执行 adb shell pm clear ' + pkg + '，操作不可恢复。')) {
+    if (!confirm(uiText('确定清除「') + pkg + uiText('」的全部本地数据与登录态？\n\n相当于执行 adb shell pm clear ') + pkg + uiText('，操作不可恢复。'))) {
       return;
     }
   }
@@ -4961,6 +4962,7 @@ function updateStageHead() {
 
   $('tbContext').hidden=!selected;
   $('tbInst').textContent=selected||'';
+  name.translate=!selected;
   if (!selected) {
     name.textContent = '未选择实例';
     name.removeAttribute('title');
@@ -6551,7 +6553,7 @@ async function rdImages(resources=false) {
       btn.disabled=!!data.job?.busy;
       row.append(btn);
       btn.onclick=async()=>{
-        if(im.installed&&!confirm('删除未使用的 '+im.label+' 镜像？'))return;
+        if(im.installed&&!confirm(uiText('删除未使用的 ')+im.label+uiText(' 镜像？')))return;
         btn.disabled=true;
         try{
           await rdRun(im.installed?'remove_image':'pull',{image:im.id},s=>{if(view===rdView)msg.textContent=s;});
@@ -6584,7 +6586,7 @@ async function rdSave(launch) {
   const image=data.images[0];
   if(!old&&!image?.installed)return warn('请先下载系统镜像');
   const risk=rdBudget(data,spec.memory);
-  if(!old && launch && risk && !confirm(risk+' 仍然启动？'))return;
+  if(!old && launch && risk && !confirm(risk+uiText(' 仍然启动？')))return;
   rdBusy=true;
   $('btnCreate').disabled=$('btnCreateOnly').disabled=true;
   try {
@@ -6615,7 +6617,7 @@ async function rdOperation(name,action,row) {
   if(!inst || (row && row.id!==inst.id))throw Error('实例已变化，请刷新');
   if(action==='start' && inst.state!=='running') {
     const risk=rdBudget(data,inst.spec.memory);
-    if(risk&&!confirm(risk+' 仍然启动？'))throw Error('已取消启动');
+    if(risk&&!confirm(risk+uiText(' 仍然启动？')))throw Error('已取消启动');
   }
   await rdRun(action,{name,slot,id:inst.id});
 }
@@ -6629,7 +6631,7 @@ function rdControls(inst,row) {
   $('rdDelete').hidden=active;
   for(const [id,act,title] of [['rdRestart','restart','重启'],['rdStop','stop','停止'],['rdDelete','delete','删除']]) {
     $(id).onclick=async()=>{
-      if(!confirm(title+'「'+name+'」？'+(act==='delete'?'保留独立数据卷和历史记录。':'')))return;
+      if(!confirm(uiText(title)+'「'+name+'」？'+(act==='delete'?uiText('保留独立数据卷和历史记录。'):'')))return;
       $('rdPanel').close();
       try{
         await rdOperation(name,act,row);
@@ -6792,8 +6794,8 @@ $('ctxMenu').addEventListener('click', async (e) => {
   else if (act === 'remove') {
     const isRem = isRemoteInst(name);
     const tip = isRem
-      ? '解绑远程实例 ' + name + '？（不会删除远程设备上的数据，但会清空本机该实例的会话历史）'
-      : '删除实例 ' + name + '？该实例的磁盘数据与会话历史会一起删除。';
+      ? uiText('解绑远程实例 ') + name + uiText('？（不会删除远程设备上的数据，但会清空本机该实例的会话历史）')
+      : uiText('删除实例 ') + name + uiText('？该实例的磁盘数据与会话历史会一起删除。');
     if (!confirm(tip)) return;
     try {
       if (running[name]) await stop(name);
@@ -10076,6 +10078,7 @@ function filterArchives() {
     btn.dataset.id = item.id;
     btn.setAttribute('aria-current', String(item.id === view.id));
     const label = document.createElement('span');
+    btn.translate = false;
     label.textContent = btn.title = item.goals[item.match] || '无法读取标题';
     const date = document.createElement('time');
     date.textContent = item.date;
@@ -11798,7 +11801,7 @@ function modelTuning(prefix) {
     if(r.detected_context)info.push('窗口 '+r.detected_context.toLocaleString('en-US'));
     if(r.detected_output)info.push('最大输出 '+r.detected_output.toLocaleString('en-US'));
     if(!info.length)hint.textContent='未获取到端点声明，可手动设置。自动输出默认尝试 64K。';
-    else if(!hint.textContent.includes('端点上限'))hint.textContent='端点声明 · '+info.join(' · ');
+    else if(!hint.textContent.includes(uiText('端点上限')))hint.textContent='端点声明 · '+info.join(' · ');
   }
   probe.onclick=async()=>{
     const custom=prefix==='cp', item=current;
@@ -15695,6 +15698,7 @@ async function openDetail(id) {
   if (generation !== detailGeneration) return;
   if (!p) { $('footInfo').textContent = '插件不在了：' + id; return; }
   DET = { id, p, cfgView, activity, debug };
+  $('detTitle').translate=false;
   $('detTitle').textContent = p.name || id;
   $('detSub').textContent = [pluginAuthor(p), p.version && 'v' + p.version].filter(Boolean).join(' · ');
   $('detSub').title = id;
@@ -15744,7 +15748,7 @@ if ($('detClearData')) {
   $('detClearData').addEventListener('click', async () => {
     if (!DET) return;
     const p = DET.p;
-    if (!confirm('清空「' + (p.name || p.id) + '」的数据（' + fmtBytes(p.data_bytes) + '）？\n\n不可恢复，插件本身不受影响。')) return;
+    if (!confirm(uiText('清空「') + (p.name || p.id) + uiText('」的数据（') + fmtBytes(p.data_bytes) + uiText('）？\n\n不可恢复，插件本身不受影响。'))) return;
     try {
       await invoke('plugin_clear_data', { id: p.id });
       await loadPlugins();
@@ -15785,7 +15789,7 @@ $('detUninstall').addEventListener('click', async () => {
   const extra = p.data_bytes > 0
     ? '\n\n它的数据（' + fmtBytes(p.data_bytes) + '）会保留，需要单独「清空」才会删。'
     : '';
-  if (!confirm('卸载「' + (p.name || p.id) + '」？\n\n插件目录会被删除。' + extra)) return;
+  if (!confirm(uiText('卸载「') + (p.name || p.id) + uiText('」？\n\n插件目录会被删除。') + extra)) return;
   try {
     await invoke('plugin_uninstall', { id: p.id, keepData: true });
     closeDetail();
@@ -16035,12 +16039,12 @@ function checkThemeSource(items) {
 async function installPlugin(cmd,args) {
     const { preview: p, token } = await invoke(cmd,args);
     const signed = p.origin.startsWith('github:');
-    const source = signed ? '仓库 ID 与发布者公钥指纹\n' + p.origin.slice(7).replace(':', '\n') : '本地目录 · 未签名\n' + p.origin;
-    const action = p.old ? '更新' : '安装';
+    const source = signed ? uiText('仓库 ID 与发布者公钥指纹\n') + p.origin.slice(7).replace(':', '\n') : uiText('本地目录 · 未签名\n') + p.origin;
+    const action = p.old ? uiText('更新') : uiText('安装');
     const version = p.old ? p.old + ' → ' + p.version : p.version;
-    const permissions = p.added.length ? '\n\n' + (p.old ? '新增权限' : '申请权限') + '  ' + p.added.join('、') : '';
+    const permissions = p.added.length ? '\n\n' + (p.old ? uiText('新增权限') : uiText('申请权限')) + '  ' + p.added.join('、') : '';
     if (!confirm(action + ' ' + p.id + '  ' + version + '？\n\n' + (args.repo ? args.repo + '\n' : '') + source + permissions +
-      (p.review ? '\n更新后暂停，确认权限后可启用。' : '\n\n请仅安装信任的插件。'))) return;
+      (p.review ? uiText('\n更新后暂停，确认权限后可启用。') : uiText('\n\n请仅安装信任的插件。')))) return;
     const { id } = await invoke(cmd,{...args,confirm:token});
     await loadPlugins();
     if (p.old) {
@@ -16573,6 +16577,7 @@ function openPlugin(id, silent) {
     return false;
   }
   plugWinId = id;
+  $('plugTitle').translate=false;
   $('plugTitle').textContent = row.name || id;
   $('plugId').textContent = id + (row.version ? ' · v' + row.version : '');
   const frame = $('plugFrame');
@@ -17363,7 +17368,7 @@ setTimeout(()=>{
 async function checkSoftware(force, install=false) {
   if (updating) return;
   const preview=updateChannel.value==='preview', note=$('updateNote');
-  if (install && !confirm('更新至 '+updateTarget+' 并重启 Qgenie？'+(preview?' 预览版可能不稳定。':''))) return;
+  if (install && !confirm(uiText('更新至 ')+updateTarget+uiText(' 并重启 Qgenie？')+(preview?uiText(' 预览版可能不稳定。'):''))) return;
   updating=updateSeen=updateChannel.disabled=updateButton.disabled=true;
   note.textContent=install?'正在下载并校验…':'正在检查…';
   try {
@@ -17664,7 +17669,7 @@ function renderPreinstallList(data) {
     } else {
       delBtn.title = '从预装目录删除该 APK';
       delBtn.addEventListener('click', async () => {
-        if (!confirm('确定从预装目录删除 ' + item.name + '？')) return;
+        if (!confirm(uiText('确定从预装目录删除 ') + item.name + '？')) return;
         delBtn.disabled = true;
         try {
           await invoke('preinstall_delete', { name: item.name });
@@ -18011,7 +18016,7 @@ if ($('btnWebUiCopyTok')) {
 }
 if ($('btnWebUiRegenTok')) {
   $('btnWebUiRegenTok').addEventListener('click', async () => {
-    if (!confirm('重置访问令牌会使所有已登录的浏览器会话失效，确定继续？')) return;
+    if (!confirm(uiText('重置访问令牌会使所有已登录的浏览器会话失效，确定继续？'))) return;
     try {
       const st = await invoke('webui_regen_token');
       if ($('inpWebUiToken')) $('inpWebUiToken').value = st.token || '';
@@ -18129,19 +18134,25 @@ $('btnToDbg').addEventListener('click', () => {
 });
 
 /* 搜索只索引标题和关键词，不复制表单内容、密钥或插件页面。 */
+function syncTrayLanguage(){
+  if (!IS_WEB_MODE && CHANNEL!=='none') invoke('tray_language',{english:document.documentElement.lang==='en'}).catch(()=>{});
+}
+window.addEventListener('qgenie-language',syncTrayLanguage);
+if(document.documentElement.lang==='en')syncTrayLanguage();
+
 function setSearch(raw){
   const query=raw.trim().toLowerCase(),list=$('setMatches');
   list.replaceChildren();
   list.hidden=!query;
   if(!query)return;
   function match(page,label,keywords='',target=null){
-    if(!label||!(label+' '+keywords).toLowerCase().includes(query))return;
+    if(!label||![label,keywords,uiText(label),uiText(keywords)].join(' ').toLowerCase().includes(query))return;
     const btn=document.createElement('button');
     btn.type='button';
     btn.textContent=label;
     const hint=document.createElement('small');
     const entry=SET_NAV[page];
-    hint.textContent=entry?CENTER_NAMES[entry[0]]+(target?' / '+entry[1]:''):'扩展';
+    hint.textContent=entry?uiText(CENTER_NAMES[entry[0]])+(target?' / '+uiText(entry[1]):''):'扩展';
     btn.append(hint);
     btn.onclick=async()=>{
       await openSetWin(page);

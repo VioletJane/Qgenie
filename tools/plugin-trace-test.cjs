@@ -5,7 +5,7 @@ const {pathToFileURL}=require('node:url');
 (async()=>{
   const b=await chromium.launch({channel:'chrome',headless:true});
   try {
-    const p=await b.newPage({viewport:{width:1240,height:820}});
+    const p=await b.newPage({locale:'zh-CN',viewport:{width:1240,height:820}});
     const errors=[];
     p.on('pageerror',e=>errors.push(e.message));
     p.setDefaultTimeout(3000);

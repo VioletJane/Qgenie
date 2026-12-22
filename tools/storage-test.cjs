@@ -4,7 +4,7 @@ const {pathToFileURL}=require('node:url');
 (async()=>{
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try {
-    const p=await browser.newPage();
+    const p=await browser.newPage({locale:'zh-CN'});
     await p.addInitScript(()=>{
       window.changes=[];
       window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{

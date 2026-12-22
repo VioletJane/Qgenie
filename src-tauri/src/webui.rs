@@ -44,6 +44,8 @@ fn static_asset(path: &str, gzip: bool) -> Option<(&'static str, &'static str, &
     }
     Some(match path {
         "/" | "/index.html" => asset!("index.html","text/html; charset=utf-8"),
+        "/locale.js" => asset!("locale.js","application/javascript; charset=utf-8"),
+        "/en.js" => asset!("en.js","application/javascript; charset=utf-8"),
         "/main.js" => asset!("main.js","application/javascript; charset=utf-8"),
         "/style.css" => asset!("style.css","text/css; charset=utf-8"),
         "/logo.png" => asset!("logo.png","image/png",include_bytes!("../../src/logo.png"),None),

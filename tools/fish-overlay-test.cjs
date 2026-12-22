@@ -16,7 +16,7 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
 (async () => {
   const browser = await chromium.launch({channel:'chrome', headless:true});
   try {
-    const p = await browser.newPage({viewport:{width:1440,height:880}});
+    const p = await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:880}});
     const errors = [];
     p.on('pageerror', e => errors.push(e.message));
     p.setDefaultTimeout(4500);
