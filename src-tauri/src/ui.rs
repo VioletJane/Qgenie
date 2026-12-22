@@ -73,6 +73,26 @@ impl UiNode {
             && self.b[3] >= other.b[3]
     }
 
+    // 裁剪后的树没有可靠父指针。只取边界内唯一的静态短标签，不跨独立控件。
+    pub(crate) fn child_label<'a>(&self, nodes: &'a [Self]) -> Option<&'a str> {
+        if !self.clk || self.scr || self.edt || self.pwd || self.dis
+            || !self.t.is_empty() || !self.d.is_empty() || !self.id.is_empty() {
+            return None;
+        }
+        let mut label = None;
+        for n in nodes {
+            if std::ptr::eq(n, self) || !self.contains(n) || n.area() == 0 { continue; }
+            if n.pwd || n.edt || n.clk || n.scr || n.long || n.dis { return None; }
+            let text = if n.t.trim().is_empty() { n.d.trim() } else { n.t.trim() };
+            if text.is_empty() { continue; }
+            if text.chars().count() > 48 || text.contains(['\r','\n']) || label.is_some_and(|s| s != text) {
+                return None;
+            }
+            label = Some(text);
+        }
+        label
+    }
+
     /// 中心点，直接可以喂给 scrcpy control
     pub fn center(&self) -> (i32, i32) {
         (

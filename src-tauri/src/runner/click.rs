@@ -221,9 +221,44 @@ fn note(step: &mut Step, key: &str, value: &str) {
     step.detail.insert(key.into(), json_str(value));
 }
 
+// Only report comparable state. A changed counter is evidence, not proof of the goal.
+pub(super) fn change(before: &Screen, after: &Screen, ix: usize) -> Option<String> {
+    let old = before.nodes.get(ix)?;
+    let new = after.nodes.get(ix)?;
+    if old["pwd"] == true || old["edt"] == true || raw_bounds(old).is_none()
+        || ["b","c","id","clk","pwd","edt"].iter().any(|k| old[*k] != new[*k]) {
+        return None;
+    }
+    if let (Some(a), Some(b)) = (old["chk"].as_bool(), new["chk"].as_bool()) {
+        if a != b { return Some(if b { "已选中" } else { "已取消选中" }.into()); }
+    }
+    let number = |v: &Value| v.as_u64().or_else(|| v.as_str()?.trim().parse::<u32>().ok().map(u64::from));
+    for key in ["progress","t","d","hint"] {
+        if let (Some(a), Some(b)) = (number(&old[key]),number(&new[key])) {
+            if a != b { return Some(format!("控件数值 {a} → {b}")); }
+        }
+    }
+    // A separate counter may be a sibling. Only describe one unambiguous change.
+    if before.nodes.len() != after.nodes.len() || before.truncated || after.truncated { return None; }
+    let mut delta = None;
+    for (a,b) in before.nodes.iter().zip(&after.nodes) {
+        if a["t"] == b["t"] || a["pwd"] == true || a["edt"] == true || a["clk"] == true { continue; }
+        if raw_bounds(a).is_none() || ["b","c","id","pwd","edt","clk"].iter().any(|k| a[*k] != b[*k]) {
+            continue;
+        }
+        if let (Some(x), Some(y)) = (number(&a["t"]),number(&b["t"])) {
+            if x == y { continue; }
+            if delta.is_some() { return None; }
+            delta = Some(format!("页面数值 {x} → {y}"));
+        }
+    }
+    delta
+}
+
 struct Sent {
     description: String,
-    before: u64,
+    before: Screen,
+    target: Option<usize>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -383,6 +418,7 @@ pub(super) fn execute(
         event.phase=Some("prepare");
         emit_act(rt,&event);
         preview=Some(event);
+        let mut target_ix = button.as_ref().map(|r| r.ix);
         let (point, description, rect) =
             if let (Input::Node(item, _), Some(mut r)) = (&input, button) {
                 let attempt = if r.seq == 0 {
@@ -419,6 +455,7 @@ pub(super) fn execute(
                             let now = perception::fresh(dev, Budget::new(cancel))?;
                             r = resolve_control(item, last.ok_or("缺少原始控件树")?, &now)?;
                             screen = now;
+                            target_ix = Some(r.ix);
                         }
                         if raw_bounds(&screen.nodes[r.ix]).is_none() {
                             return Err("控件边界无效，取消坐标兜底".into());
@@ -456,7 +493,7 @@ pub(super) fn execute(
         emit_act(rt, &ActEvent::tap(point.0, point.1, rect, &title));
         Ok(Sent {
             description,
-            before: tree_fingerprint(&screen.nodes),
+            before: screen, target: target_ix,
         })
     })();
     step.ms = Some(start.elapsed().as_millis() as u64);
@@ -485,11 +522,11 @@ pub(super) fn execute(
                 dev,
                 round,
                 prev_activity,
-                sent.before,
+                tree_fingerprint(&sent.before.nodes),
                 &sent.description,
-                false,
+                None,
                 observed,
-                Some(index),
+                Some((index, &sent.before, sent.target)),
             );
             msg
         }

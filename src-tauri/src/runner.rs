@@ -831,6 +831,7 @@ pub struct ScreenItem {
     pub role: &'static str,
     pub label: String,
     pub fp: String,
+    inherited: bool,
     pub password: bool,
     pub editable: bool,
     pub scrollable: bool,
@@ -1018,6 +1019,7 @@ fn screen_page(nodes:&[serde_json::Value],from:usize)->ScreenView {
             role: role_of(n),
             label: if password { "密码输入框".into() } else { label },
             fp: node_fp(n),
+            inherited: n.get("hint").is_some(),
             password,
             editable,
             scrollable,
@@ -1189,12 +1191,12 @@ fn resolve_item(item: &ScreenItem, fresh: &Screen) -> Option<usize> {
     if let Some((ix,_))=exact.next(){
         return exact.next().is_none().then_some(ix);
     }
-    if item.label.is_empty() || item.label == "（无文字）" {
+    if item.inherited || item.label.is_empty() || item.label == "（无文字）" {
         return None;
     }
     let mut hit: Option<usize> = None;
     for (ix, n) in fresh.nodes.iter().enumerate() {
-        if label_of(n) == item.label && role_of(n) == item.role {
+        if n.get("hint").is_none() && label_of(n) == item.label && role_of(n) == item.role {
             if hit.is_some() {
                 return None; // 不唯一，不猜
             }
@@ -1221,7 +1223,7 @@ pub struct Target {
 }
 
 fn label_of(n: &serde_json::Value) -> String {
-    for k in ["t", "d", "id"] {
+    for k in ["t", "d", "id", "hint"] {
         if let Some(s) = n.get(k).and_then(|x| x.as_str()) {
             if !s.trim().is_empty() {
                 return s.trim().to_string();
@@ -3077,7 +3079,7 @@ fn settle_action_obs(
         prev_activity,
         fp_before,
         what,
-        false,
+        None,
         last_observed,
         None,
     )
@@ -3091,21 +3093,20 @@ fn settle_action_inner(
     prev_activity: &mut String,
     fp_before: u64,
     what: &str,
-    is_launch: bool,
+    launch: Option<&str>,
     last_observed: &mut Option<Screen>,
-    tap_step: Option<usize>,
+    tap: Option<(usize, &Screen, Option<usize>)>,
 ) -> (bool, String) {
-    let is_tap = tap_step.is_some();
+    let package = launch.filter(|s| crate::debug::is_valid_pkg(s));
     let cancel = rt.cancel.lock().ok().and_then(|c| c.clone());
     let budget = cancel.as_deref().map(Budget::new).unwrap_or_default();
     // 给动画留时间
     std::thread::sleep(std::time::Duration::from_millis(400));
-    let mut activity_changed = false;
-    let mut tree_changed = false;
     let mut settled_snap = None;
     let mut foreground = None;
 
-    let mut check_once = |prev_act: &mut String| -> (bool, bool) {
+    let mut check_once = |prev_act: &mut String| {
+        foreground = None;
         let mut act_chg = false;
         let mut tr_chg = false;
         if let Ok(now_act) = dev.activity_within(budget) {
@@ -3119,41 +3120,48 @@ fn settle_action_inner(
         // 控件树只是可观察证据，后台操作可能没有可见反馈。
         settled_snap = None;
         if let Ok(after) = dev.screen(true, budget) {
-            if after.stale || after.nodes.is_empty() { return (act_chg, false); }
-            // 没有操作前快照时，首份控件树本身不能证明界面发生变化。
-            tr_chg = fp_before != tree_fingerprint(&[]) && tree_fingerprint(&after.nodes) != fp_before;
-            settled_snap = Some(after);
+            if !after.stale && !after.nodes.is_empty() {
+                tr_chg = fp_before != tree_fingerprint(&[]) && tree_fingerprint(&after.nodes) != fp_before;
+                settled_snap = Some(after);
+            }
         }
-        (act_chg, tr_chg)
+        let confirmed = match package {
+            Some(pkg) => foreground.as_deref().and_then(|s| s.split_once('/')).is_some_and(|(p, _)| p == pkg),
+            None => act_chg || tr_chg,
+        };
+        (confirmed, act_chg)
     };
 
-    let (a1, t1) = check_once(prev_activity);
-    activity_changed |= a1;
-    tree_changed |= t1;
-
-    // 冷启动和点击后加载可能超过 400ms。只复核观察结果，不重放动作。
-    if (is_launch || is_tap) && !(activity_changed || tree_changed)
+    let mut result = check_once(prev_activity);
+    // 仅在缺乏证据时复核一次，不重放操作。
+    if (launch.is_some() || tap.is_some()) && !result.0
         && budget.remaining().is_ok_and(|d| d.as_millis() > 600) {
         std::thread::sleep(std::time::Duration::from_millis(600));
-        let (a2, t2) = check_once(prev_activity);
-        activity_changed |= a2;
-        tree_changed |= t2;
+        result = check_once(prev_activity);
     }
 
     *last_observed = settled_snap;
-    let changed = activity_changed || tree_changed;
+    let (changed, activity_changed) = result;
+    let evidence = tap.and_then(|(_, before, ix)| {
+        if !changed || activity_changed { return None; }
+        click::change(before, last_observed.as_ref()?, ix?)
+    });
     let unobserved = !changed && (last_observed.is_none() || fp_before == tree_fingerprint(&[]));
-    let title = if unobserved {
+    let title = if package.is_some() {
+        if changed { "目标应用已在前台" } else { "未确认目标应用在前台" }
+    } else if evidence.is_some() {
+        "控件状态已变化"
+    } else if unobserved {
         "无法验证界面变化"
     } else if activity_changed {
         "页面已切换"
-    } else if tree_changed {
+    } else if changed {
         "界面已变化（同一页面内）"
     } else {
         "未观察到界面变化"
     };
     let activity = foreground.as_deref().unwrap_or("未知");
-    if let Some(index) = tap_step {
+    if let Some((index, _, _)) = tap {
         rt.patch_at(index, |s| {
             s.status = StepState::Done; // 已发出，实际效果由独立的验证步骤记录
             s.detail.insert("验证".into(), json_str(title));
@@ -3163,11 +3171,15 @@ fn settle_action_inner(
     rt.patch_last(|s| {
         s.status = if !changed { StepState::Unconfirmed } else { StepState::Done };
         s.detail.insert("Activity".into(), json_str(activity));
-        if unobserved {
+        if let Some(pkg) = package {
+            s.detail.insert("目标包名".into(), json_str(pkg));
+        } else if let Some(delta) = &evidence {
+            s.detail.insert("变化".into(), json_str(delta));
+        } else if unobserved {
             s.detail.insert("注意".into(), json_str("缺少可比较的控件树，无法确认操作效果"));
         } else if activity_changed {
             s.detail.insert("页面".into(), json_str("已切换"));
-        } else if tree_changed {
+        } else if changed {
             s.detail.insert("控件树".into(), json_str("已变化"));
         } else {
             s.detail.insert(
@@ -3177,7 +3189,11 @@ fn settle_action_inner(
         }
     });
 
-    let msg = if unobserved {
+    let msg = if package.is_some() {
+        format!("{what} → {title}。当前页面 {activity}。")
+    } else if let Some(delta) = evidence {
+        format!("{what} → 界面变了，{delta}。当前页面 {activity}。")
+    } else if unobserved {
         format!("{what} → 已发送操作，缺少可比较的控件树，效果未确认。当前页面 {activity}。")
     } else if changed {
         format!("{what} → 界面变了，当前页面 {activity}。")
@@ -3235,6 +3251,7 @@ pub fn run(
     }
     let mut continuation=continuation::Continuation::new();
     continuation.automatic=run_opts.automatic_output;
+    let invocation = new_nonce(); // Correlate plugin calls within this run, never grant authority.
     let mut catalog=match extensions::Catalog::prepare(rt,dev,run_opts,goal,prior,&cancel){
         Ok(c)=>c,
         Err(e)=>return finish(rt,messages,None,if cancel.load(Ordering::Relaxed){"cancelled".into()}else{e},started.elapsed().as_millis() as u64)
@@ -3566,7 +3583,7 @@ pub fn run(
                 },
                 Ok(Owner::Plugin(pt)) if !catalog.valid(&pt.plugin)=>out="插件已停用，未执行".into(),
                 Ok(Owner::Plugin(pt))=>{
-                    out=run_plugin_tool(rt,pt,&call.args,&cancel,round,&catalog);
+                    out=run_plugin_tool(rt,pt,&call.args,&cancel,round,&catalog,&invocation);
                     if run_opts.desktop && catalog.valid(&pt.plugin) && !cancel.load(Ordering::Relaxed) && rt.session.lock().unwrap().steps.last().is_some_and(|s|matches!(s.status,StepState::Done)){
                         if let Err(e)=catalog.observe(rt,&pt.plugin,&out){out.push_str(&format!("\n{e}"));}
                     }
@@ -4005,7 +4022,7 @@ pub fn run(
                                         });
                                         let (_, msg) = settle_action_inner(
                                             rt, dev, round, &mut prev_activity, fp_before, &label,
-                                            page.is_empty(), &mut after_action, None,
+                                            page.is_empty().then_some(app.as_str()), &mut after_action, None,
                                         );
                                         out = msg;
                                         // 唤起没有屏幕几何，用 phase 形状：前端画"启动中"而不是画点
@@ -5210,6 +5227,7 @@ fn run_plugin_tool(
     cancel: &Arc<AtomicBool>,
     round: usize,
     catalog: &extensions::Catalog,
+    invocation: &str,
 ) -> String {
     rt.push_step(Step::new(
         round,
@@ -5221,7 +5239,7 @@ fn run_plugin_tool(
     if pt.runtime {
         let t = std::time::Instant::now();
         let generation=crate::plugin::tool_generation();
-        match crate::runtime::call_tool_until(&pt.plugin,&pt.name,args,pt.execution.duration,&||
+        match crate::runtime::call_tool_until(&pt.plugin,&pt.name,args,Some(invocation),pt.execution.duration,&||
             !catalog.valid(&pt.plugin)||cancel.load(Ordering::Relaxed)||(generation!=crate::plugin::tool_generation()&&!crate::plugin::plugin_tools().contains(pt))) {
             Ok(text) => {
                 let preview = preview_detail(&text, 10, 500);
@@ -6802,7 +6820,7 @@ mod tests {
         fn scroll(&self, _: i16) -> Result<(), String> { Ok(()) }
         fn key(&self, _: &str) -> Result<(), String> { Ok(()) }
         fn activity_within(&self, _: Budget) -> Result<String, String> {
-            if let Some(f) = &self.on_read { f("activity"); return Ok("demo/.Home".into()); }
+            if let Some(f) = &self.on_read { f("activity"); return Ok("demo.app/.Home".into()); }
             Ok(String::new())
         }
         fn query(&self, _: &str, _: &str) -> Result<String, String> { Ok(String::new()) }
@@ -6911,7 +6929,7 @@ mod tests {
         let mut activity = String::new();
         let result = perception::capture(&dev,true,true,true,Budget::default(),&mut activity);
         assert!(result.tree.is_ok() && result.image.unwrap().is_ok());
-        assert_eq!(activity, "demo/.Home");
+        assert_eq!(activity, "demo.app/.Home");
         assert_eq!(calls.lock().unwrap().len(),3);
         for (want,vision) in [(false,true),(true,false)] {
             let result = perception::capture(&dev,true,want,vision,Budget::default(),&mut activity);
@@ -7039,6 +7057,18 @@ mod tests {
     }
 
     #[test]
+    fn launch_checks_package_without_a_prior_screen() {
+        for (pkg, expected) in [("demo.other", false), ("demo.app", true)] {
+            let dev = FakeScreenDev { on_read: Some(Box::new(|_| {})),
+                ..FakeScreenDev::seeded(vec![mk_scr(1,false),mk_scr(2,false)]) };
+            let (ok, _) = settle_action_inner(&Runtime::new(), &dev, 0, &mut "other/.Main".into(),
+                tree_fingerprint(&[]), "打开", Some(pkg), &mut None, None);
+            assert_eq!(ok, expected);
+            assert_eq!(dev.seq.lock().unwrap().len(), usize::from(expected));
+        }
+    }
+
+    #[test]
     fn 操作未改变界面只报告观察结果() {
         let screen = mk_scr(4, false);
         let fp = tree_fingerprint(&screen.nodes);
@@ -7051,7 +7081,7 @@ mod tests {
         let mut observed = None;
         for (what, launch) in [("滚动", false), ("打开应用", true)] {
             let (changed, msg) = settle_action_inner(
-                &rt, &dev, 0, &mut String::new(), fp, what, launch, &mut observed, None);
+                &rt, &dev, 0, &mut String::new(), fp, what, launch.then_some("https://example.org"), &mut observed, None);
             assert!(!changed);
             assert!(msg.contains("未观察到界面变化，效果未确认"), "{msg}");
         }

@@ -20,6 +20,24 @@ fn via(seq: u64) -> Screen {
         ],
     }
 }
+#[test]
+fn state_changes_require_a_comparable_control() {
+    let mut old = via(1);
+    old.nodes[1]["t"] = json!("0");
+    let mut next = old.clone();
+    next.nodes[1]["t"] = json!("1");
+    assert_eq!(change(&old,&next,5).unwrap(),"页面数值 0 → 1");
+    old.nodes[5]["t"] = json!("1");
+    let mut new = old.clone();
+    new.nodes[5]["t"] = json!("2");
+    assert_eq!(change(&old,&new,5).unwrap(),"控件数值 1 → 2");
+    old.nodes[5]["chk"] = json!(false);
+    new.nodes[5]["chk"] = json!(true);
+    assert_eq!(change(&old,&new,5).unwrap(),"已选中");
+    new.nodes[5]["id"] = json!("other");
+    assert!(change(&old,&new,5).is_none());
+}
+
 fn button(sc: &Screen) -> ScreenItem {
     format_screen(&sc.nodes)
         .items

@@ -1819,7 +1819,7 @@ fn compact_nodes(screen: &Screen, public_only: bool) -> Vec<CompactNode> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
-        let desc = field("d", "desc")
+        let desc = field("d", "desc").or_else(|| n.get("hint"))
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();

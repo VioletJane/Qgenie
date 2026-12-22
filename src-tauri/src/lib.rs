@@ -2747,8 +2747,15 @@ fn parse_resolved_component(raw: &str) -> Option<String> {
 
 // 主通道和备用通道共用转换，直接移交节点，避免每次读屏再复制一整棵树。
 fn into_screen(snap: ui::UiSnapshot) -> Result<runner::Screen, String> {
-    let nodes = snap.nodes.into_iter()
-        .map(serde_json::to_value)
+    let nodes = snap.nodes.iter().map(|node| {
+            let mut value = serde_json::to_value(node)?;
+            if !snap.truncated && !snap.stale {
+                if let Some(label) = node.child_label(&snap.nodes) {
+                    value["hint"] = label.into();
+                }
+            }
+            Ok::<_, serde_json::Error>(value)
+        })
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     Ok(runner::Screen {
@@ -2759,6 +2766,25 @@ fn into_screen(snap: ui::UiSnapshot) -> Result<runner::Screen, String> {
         truncated: snap.truncated,
         nodes,
     })
+}
+
+#[test]
+fn compact_button_keeps_its_own_target() {
+    let snap = ui::decode_snapshot("mock",1,0.,r#"{"ok":true,"nodes":[
+        {"clk":true,"b":[0,0,200,60]},
+        {"d":"加一杯","b":[10,10,150,50]},
+        {"t":"返回","b":[10,70,150,90]}
+    ]}"#).unwrap();
+    let screen = into_screen(snap.clone()).unwrap();
+    assert_eq!(screen.nodes[0]["hint"], "加一杯");
+    assert_eq!(screen.nodes[0]["b"], serde_json::json!([0,0,200,60]));
+    assert!(screen.nodes[0]["t"].is_null());
+    let mut mixed = snap;
+    mixed.nodes[2].b = [10,10,90,30];
+    assert!(mixed.nodes[0].child_label(&mixed.nodes).is_none());
+    mixed.nodes[2].b = [0,70,90,90];
+    mixed.nodes[1].edt = true;
+    assert!(mixed.nodes[0].child_label(&mixed.nodes).is_none());
 }
 
 #[test]

@@ -136,8 +136,8 @@ export default definePlugin(ctx=>{
   const db=ctx.store;
   let queue=Promise.resolve();
   function serial(fn) {
-    return args=>{
-      const work=queue.then(()=>fn(args||{}));
+    return (args,context)=>{
+      const work=queue.then(()=>fn(args||{},context));
       queue=work.catch(()=>{});
       return work;
     };
@@ -171,11 +171,11 @@ export default definePlugin(ctx=>{
     const result=ids?{items:ids.map(id=>r.cases.find(c=>c.id===id)),next:null}:offset!=null?page(r.cases,offset,6):{items:[],next:null};
     const index=ids||offset!=null?undefined:lookup(r);
     const before=r.upgrade?(ids?result.items:r.cases.slice(offset||0,(offset||0)+6)).map(c=>({id:c.id,actual:c.before})):undefined;
-    return {...header(r),before,index,installation:r.installation,purpose:r.purpose,originalScope:r.originalScope,partial_reason:r.partial_reason,run:r.id,...result,items:result.items.map(({photo,...c})=>photo?{...c,photo:{w:photo.w,h:photo.h,at:photo.at}}:c)};
+    return {...header(r),invocation:undefined,before,index,installation:r.installation,purpose:r.purpose,originalScope:r.originalScope,partial_reason:r.partial_reason,run:r.id,...result,items:result.items.map(({photo,...c})=>photo?{...c,photo:{w:photo.w,h:photo.h,at:photo.at}}:c)};
   }
   function group(rows){
     const byId=new Map(rows.map(r=>[r.id,r])),groups=new Map();
-    for(const row of rows){
+    for(const {invocation,...row} of rows){
       let root=row;
       for(let n=0;n<rows.length&&byId.has(root.base);n++)root=byId.get(root.base);
       const id=root.task||root.base||root.id;
@@ -201,18 +201,31 @@ export default definePlugin(ctx=>{
     const current=await identity(r,r.package);
     requireThat(current?.digest===r.digest,'安装版本已变化，请核对目标并使用 regress 建立新一轮测试，原记录已保留');
   }
-  async function open(a) {
+  const sameProject=(x,r)=>['package','device','serial','provider','project'].every(k=>x[k]===r[k]);
+  function replacement(r,rows){
+    if(r.finished||r.supersededBy||r.cases.some(c=>c.status!=='untested'||c.actual||c.evidence||c.photo||c.issue||
+        c.checks?.some(p=>p.status!=='untested'||p.evidence)))return;
+    const current=group(rows).find(x=>x.history.some(h=>h.id===r.id));
+    if(current&&sameProject(current,r)&&current.created>r.created)return current.id;
+  }
+  async function open(a,{invocation}={}) {
     if(a.action==='list') {
       const rows=await index();
-      const tasks=group(rows.filter(x=>(!a.build||x.build===a.build)&&(!a.package||x.package===a.package)&&(!a.device||[x.serial,x.device].includes(a.device))));
+      const matching=rows.filter(x=>(!a.package||x.package===a.package)&&(!a.device||[x.serial,x.device].includes(a.device))&&
+        (!a.provider||x.provider===a.provider)&&(!a.project||x.project===a.project));
+      const tasks=group(matching.filter(x=>!a.build||x.build===a.build));
+      const candidates=a.package&&a.build&&!tasks.length?matching.filter(x=>x.build&&!x.supersededBy&&x.counts.total):[];
+      candidates.sort((a,b)=>b.created-a.created);
+      const prior=candidates.find(x=>invocation&&x.invocation===invocation)||candidates[0];
       return {...page(tasks.map(({history,scope,...x})=>({...x,rounds:history.length+1})),a.offset),
+        reuse:prior?{run:prior.id,device:prior.device,scope:prior.scope,action:'regress',note:'核对实例后可沿用该轮用例，结果需重新验证'}:undefined,
         online:await online().catch(()=>[])};
     }
     if(a.action==='resume') {
       const r=await read(a.run);
       requireThat(!a.build||a.build===r.build,'指定构建与测试记录不符，请按构建查询或从原记录发起回归');
       await target(a.device,r);
-      if(!r.finished)await verify(r);
+      if(!r.finished&&!r.supersededBy)await verify(r);
       const followups=(await index()).filter(x=>x.base===r.id).slice(0,5).map(({id,build,device,finished,counts})=>({run:id,build,device,finished,counts}));
       return {...detail(r,a.offset),check:audit(r),followups};
     }
@@ -243,6 +256,12 @@ export default definePlugin(ctx=>{
         r.provider='com.qgenie.workshop';
         r.project ||= pkg;
       }
+    }
+    if(invocation){
+      r.invocation=invocation;
+      const prior=(await index()).filter(x=>x.invocation===invocation&&sameProject(x,r)).sort((a,b)=>b.created-a.created)[0];
+      if(prior)r.created=Math.max(r.created,prior.created+1);
+      if(!source&&prior)r.task=prior.task||prior.id;
     }
     if(source){
       requireThat(['failed','all','upgrade',undefined].includes(a.only),'未知复测范围');
@@ -297,6 +316,7 @@ export default definePlugin(ctx=>{
   }
   async function record(a) {
     const r=await read(a.run);
+    requireThat(!r.supersededBy,"该轮已替代，请先恢复或改用 "+r.supersededBy);
     requireThat(Array.isArray(a.cases)&&a.cases.length>0&&a.cases.length<=12,'每次记录 1–12 条用例');
     requireThat(!a.capture || a.cases.length===1,'截图只可关联一条用例');
     await target(a.device,r);
@@ -382,6 +402,7 @@ export default definePlugin(ctx=>{
     const check=audit(r);
     extra.check=check;
     if(a.finish){
+      requireThat(!r.supersededBy,"该轮已替代，不能收尾");
       requireThat(r.cases.length,'尚无用例，无法生成报告');
       const reason=field(a.partial_reason,300);
       if(check.untested.length&&!reason)return {...detail(r,a.offset),...extra,finished:false,needs_attention:true,
@@ -435,9 +456,27 @@ export default definePlugin(ctx=>{
     return compare(r,await reference(r,a.baseline));
   }));
   ctx.handle('qa.list',serial(async()=>group(await index())));
-  ctx.handle('qa.detail',serial(async a=>{const r=await read(a.id);return {...r,counts:counts(r),issueLabels:labels,check:audit(r),comparison:compare(r,r.baseline),capture:allow.has(a.id),options:(await index()).filter(x=>x.package===r.package&&x.id!==r.id&&x.id!==r.base)}}));
+  ctx.handle('qa.supersede',serial(async a=>{
+    const r=await read(a.id);
+    requireThat(a.at===r.at,'测试已更新，请刷新');
+    if(a.undo&&r.supersededBy)delete r.supersededBy;
+    else{
+      requireThat(a.by&&a.by===replacement(r,await index()),'仅能替代没有证据的未完成旧轮次，请刷新');
+      r.supersededBy=a.by;
+    }
+    await save(r);
+    allow.delete(r.id);
+    return true;
+  }));
+  ctx.handle('qa.detail',serial(async a=>{
+    const r=await read(a.id),rows=await index();
+    return {...r,invocation:undefined,replacement:replacement(r,rows),counts:counts(r),issueLabels:labels,
+      check:audit(r),comparison:compare(r,r.baseline),capture:allow.has(a.id),
+      options:rows.filter(x=>x.package===r.package&&x.id!==r.id&&x.id!==r.base).map(({invocation,...row})=>row)};
+  }));
   ctx.handle('qa.allow',serial(async a=>{
     const r=await read(a.id);
+    requireThat(!r.supersededBy,'该轮已替代');
     if(a.enabled===true) allow.add(r.id); else allow.delete(r.id);
     return allow.has(r.id);
   }));

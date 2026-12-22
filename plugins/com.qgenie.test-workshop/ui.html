@@ -124,7 +124,7 @@ function list(){
   if(!rows.length)return empty('还没有测试记录','选中在线实例，在主 Agent 对话中发起测试。','用测试工坊检查当前应用的核心功能，记录缺陷和复现步骤。');
   const q=$('find').querySelector('input').value.trim().toLowerCase();
   const match=rows.filter(r=>[r,...r.history].some(x=>[x.app,x.package,x.device,x.version,x.id,x.build].join(' ').toLowerCase().includes(q)));
-  const filters=[['all','全部',match],['active','进行中',match.filter(r=>!r.finished)],['issues','需关注',match.filter(r=>r.counts.failed||r.counts.partial||r.counts.review||r.counts.blocked)]];
+  const filters=[['all','全部',match],['active','进行中',match.filter(r=>!r.finished&&!r.supersededBy)],['issues','需关注',match.filter(r=>r.counts.failed||r.counts.partial||r.counts.review||r.counts.blocked)]];
   tabs(filters.map(([id,t,f])=>[id,t,f.length]));
   const show=filters.find(x=>x[0]===tab)[2];
   if(!show.length)return empty('没有匹配的记录','可更换筛选或搜索词。');
@@ -133,7 +133,7 @@ function list(){
     const wrap=el('div','task'),timeline=el('details','history');
     const name=el('span');name.append(el('strong','',r.app+' '),el('small','', [r.base?(r.only==='selected'?'定向回归':r.only==='failed'?'缺陷回归':'回归'):'初测',r.version||r.build,r.device,date(r.at)].filter(Boolean).join(' · ')));
     const stat=el('span'),tx=el('div','flex');
-    tx.append(el('span','grow',c.total?c.passed+' / '+c.total+' 通过':'暂无有效用例'),el('span',c.failed?'bad':'sub',c.failed?c.failed+' 失败':c.partial?c.partial+' 部分通过':r.partial||r.finished&&c.untested?'部分报告':r.finished?'已收尾':'进行中'));
+    tx.append(el('span','grow',c.total?c.passed+' / '+c.total+' 通过':'暂无有效用例'),el('span',c.failed?'bad':'sub',r.supersededBy?'已替代':c.failed?c.failed+' 失败':c.partial?c.partial+' 部分通过':r.partial||r.finished&&c.untested?'部分报告':r.finished?'已收尾':'进行中'));
     stat.append(tx,bar(c));
     b.append(el('span','logo',Array.from(r.app)[0]),name,stat,icon('next'));wrap.append(b);
     if(r.history.length){
@@ -143,7 +143,7 @@ function list(){
       for(const v of [r,...r.history]){
         const line=button('',()=>load(v.id),'version'),info=el('span','grow');
         info.append(el('span','',[(v===r?'最新 · ':'')+(v.base?'回归':'初测'),v.version||v.build,date(v.created)].filter(Boolean).join(' · ')),el('small','sub',v.device+' · '+v.id));
-        line.append(info,el('span',v.counts.failed?'bad':'sub',v.counts.failed?v.counts.failed+' 失败':v.counts.partial?v.counts.partial+' 部分通过':v.counts.passed+'/'+v.counts.total+' 通过'),icon('next'));
+        line.append(info,el('span',v.counts.failed?'bad':'sub',v.supersededBy?'已替代':v.counts.failed?v.counts.failed+' 失败':v.counts.partial?v.counts.partial+' 部分通过':v.counts.passed+'/'+v.counts.total+' 通过'),icon('next'));
         timeline.append(line);
       }
       if(q&&!([r.app,r.package,r.device,r.version,r.id,r.build].join(' ').toLowerCase().includes(q)))timeline.open=true;
@@ -240,7 +240,7 @@ function differences(d){
 function detail(){
   const r=run,c=r.counts;
   const box=el('div','box'),top=el('div','flex'),m=el('div','meta');
-  top.append(el('h2','grow',c.passed+' / '+c.total+' 通过'),el('small','',r.partial_reason||r.finished&&c.untested?'部分报告':rows.some(row=>row.history.some(h=>h.id===r.id))?'历史记录':r.finished?'已收尾':'进行中'));
+  top.append(el('h2','grow',c.passed+' / '+c.total+' 通过'),el('small','',r.supersededBy?'已替代':r.partial_reason||r.finished&&c.untested?'部分报告':rows.some(row=>row.history.some(h=>h.id===r.id))?'历史记录':r.finished?'已收尾':'进行中'));
   for(const k in labels){
     if(!c[k])continue;
     const x=el('span');x.append(tone(el('i','dot'),k),labels[k]+' '+c[k]);m.append(x);
@@ -263,9 +263,16 @@ function detail(){
   if(r.scope)box.append(el('p','',r.scope));
   const actions=el('div','flex bottom');
   const toggle=async()=>{await call('allow',{id:r.id,enabled:!r.capture});await load(r.id)};
-  actions.append(button(r.capture?'关闭截图':'允许截图',()=>r.capture?toggle().catch(e=>note(e.message)):
-    ask('允许本次测试截图？','仅在记录用例时按需截取当前应用画面。截图保存在本机，报告收尾或插件重启后授权失效。','允许',toggle)),
-    button('删除记录',()=>remove(),'bad'));
+  if(r.replacement||r.supersededBy){
+    const undo=!!r.supersededBy;
+    actions.append(button(undo?'恢复本轮':'标记已替代',()=>ask(undo?'恢复本轮？':'标记为已替代？',
+      undo?'恢复后可继续记录。':'由 '+r.replacement+' 接替，保留本轮用例，可随时恢复。','确认',async()=>{
+        await call('supersede',{id:r.id,at:r.at,by:r.replacement,undo});await load(null);
+      })));
+  }
+  if(!r.supersededBy)actions.append(button(r.capture?'关闭截图':'允许截图',()=>r.capture?toggle().catch(e=>note(e.message)):
+    ask('允许本次测试截图？','仅在记录用例时按需截取当前应用画面。截图保存在本机，报告收尾或插件重启后授权失效。','允许',toggle)));
+  actions.append(button('删除记录',()=>remove(),'bad'));
   $('overview').append(el('div','sub',[r.package,r.version,r.build,r.device,date(r.at),r.id].filter(Boolean).join(' · ')),box);controls(r);
   const filters=[['all','用例',r.cases],['issues','问题',r.cases.filter(x=>x.issue||x.status==='failed').sort((a,b)=>Object.keys(severity).indexOf(a.severity)-Object.keys(severity).indexOf(b.severity))],
     ['todo','待处理',r.cases.filter(x=>['confirmed','changed','pending','persists'].includes(x.issue?.state)||(['partial','blocked','review','untested'].includes(x.status)&&!['dismissed','by_design','deferred'].includes(x.issue?.state)))]];

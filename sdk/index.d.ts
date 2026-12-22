@@ -57,7 +57,7 @@ export interface ToolRegistration {
   /** 必须和 manifest.json 里 tools[].name 完全一致 */
   name: string;
   /** 被 agent 调用时执行。返回字符串（或会被 JSON 序列化的对象） */
-  run: (args: Record<string, unknown>) => unknown | Promise<unknown>;
+  run: (args: Record<string, unknown>, context: { invocation?: string }) => unknown | Promise<unknown>;
 }
 
 export interface Context {

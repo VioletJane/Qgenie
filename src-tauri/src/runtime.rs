@@ -2928,9 +2928,9 @@ pub fn call_plugin(id: &str, method: &str, params: Value, timeout: Duration) -> 
 /// 那个窗口，都不该影响 agent 能不能用它。
 #[cfg(test)]
 pub fn call_tool(id: &str, name: &str, args: &Value) -> Result<String, String> {
-    call_tool_until(id,name,args,crate::plugin::ToolDuration::Normal,&||false)
+    call_tool_until(id,name,args,None,crate::plugin::ToolDuration::Normal,&||false)
 }
-pub fn call_tool_until(id:&str,name:&str,args:&Value,duration:crate::plugin::ToolDuration,cancel:&dyn Fn()->bool)->Result<String,String>{
+pub fn call_tool_until(id:&str,name:&str,args:&Value,invocation:Option<&str>,duration:crate::plugin::ToolDuration,cancel:&dyn Fn()->bool)->Result<String,String>{
     let Some(sc) = REG.lock().ok().and_then(|m| m.get(id).cloned()) else {
         return Err(format!("{id} 的运行时没在跑"));
     };
@@ -2942,7 +2942,7 @@ pub fn call_tool_until(id:&str,name:&str,args:&Value,duration:crate::plugin::Too
         .rpc
         .wait_call(
             "tool.run",
-            json!({ "name": name, "args": args }),
+            json!({ "name": name, "args": args, "invocation": invocation }),
             Duration::from_secs(match duration{crate::plugin::ToolDuration::Long=>120,_=>35}),cancel,
         )
         .map_err(|e| format!("{}：{}", e.code, e.message))?;

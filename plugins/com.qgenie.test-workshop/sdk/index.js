@@ -50,7 +50,7 @@ async function runTool(frame) {
     return;
   }
   try {
-    const out = await t.run(p.args || {});
+    const out = await t.run(p.args || {}, { invocation: p.invocation || undefined });
     // 宿主那边工具结果是字符串：对象就序列化，别让模型看到一个 [object Object]
     send({ id: frame.id, ok: true, data: typeof out === 'string' ? out : JSON.stringify(out) });
   } catch (e) {

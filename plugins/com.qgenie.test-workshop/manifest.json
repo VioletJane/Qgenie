@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "id": "com.qgenie.test-workshop",
   "name": "测试工坊",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "author": "Qgenie",
   "description": "记录测试与缺陷，追踪修复、版本回归和现场证据。",
   "runtime": {
