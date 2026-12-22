@@ -1,5 +1,7 @@
 # Qgenie
 
+自有代码采用 [MIT 许可](LICENSE)。Logo、立绘及第三方组件见[许可与素材清单](THIRD_PARTY_NOTICES.md)。
+
 Windows 桌面上的 Android 设备管理与 Agent 工作台。可连接本地模拟器、USB 真机和远程 ADB 设备，在同一个窗口中投屏、输入、执行任务和回放操作。
 
 > 项目处于 Debug 阶段。源码仓库不包含个人数据、Android 模拟器引擎或系统镜像。桌面端支持从 Google 官方仓库按需安装运行组件。
@@ -19,7 +21,7 @@ Linux x86-64 可试用[无界面 WebUI 服务](docs/Linux服务.md)，与桌面�
 
 点击舞台的感知状态查看设备端版本。桌面端会在本地受管实例连接或恢复快照后，等待设备空闲，自动覆盖更新已启用的旧版助手。真机和远程设备需要手动点击更新。不会自动安装缺失的助手、开启已关闭的服务、卸载或降级。
 
-发布新版助手时递增 `helper/app/build.gradle.kts` 的 `versionCode`，使用原签名执行 `tools/build-debug.ps1 -Helper`。构建脚本会从 Gradle 输出同步版本和 SHA-256。发布时请配套分发程序与 `runtime/helper.apk`。
+本地调试可用 `tools/build-debug.ps1 -Helper`。正式助手须独立签名和验签，参见[软件更新与发布](docs/软件更新.md)。
 
 ## 主 Agent 任务计划
 

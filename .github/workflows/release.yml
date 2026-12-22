@@ -11,15 +11,42 @@ env:
   QGENIE_UPDATE_REPO: ${{ vars.QGENIE_UPDATE_REPO }}
   QGENIE_UPDATE_PUBLIC_KEY: ${{ vars.QGENIE_UPDATE_PUBLIC_KEY }}
 jobs:
+  helper:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify signed Helper before building either host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QGENIE_HELPER_CERT_SHA256: ${{ vars.QGENIE_HELPER_CERT_SHA256 }}
+        run: |
+          sdkmanager 'build-tools;34.0.0'
+          gh release download "$(python3 tools/release-helper.py --tag)" -p helper.apk -D dist
+          python3 tools/release-helper.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helper
+          path: |
+            dist/helper.apk
+            dist/helper-release.json
+          if-no-files-found: error
   build:
+    needs: helper
     strategy:
       matrix:
         include:
           - os: windows-latest
+            platform: windows
             bin: qgenie
             asset: Qgenie.exe
             features: --features custom-protocol
           - os: ubuntu-22.04
+            platform: linux
             bin: qgenie-server
             asset: qgenie-server
             features: --no-default-features --features server
@@ -30,6 +57,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: helper
+          path: dist
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -39,18 +70,21 @@ jobs:
         working-directory: src-tauri
         run: |
           set -eu
-          cargo test --locked ${{ matrix.features }} --lib -- update::tests 官方插件预装
+          cargo test --locked ${{ matrix.features }} --lib -- access::tests update::tests 官方插件预装
           cargo build --locked --release ${{ matrix.features }} --bin ${{ matrix.bin }}
-          cp "target/release/${{ matrix.asset }}" "../${{ matrix.asset }}"
+          cp "target/release/${{ matrix.asset }}" "../dist/${{ matrix.asset }}"
+          cd ..
+          python tools/crate-notices.py ${{ matrix.platform }}
       - if: runner.os == 'Linux'
-        run: node tools/server-smoke.mjs ./qgenie-server
+        run: node tools/server-smoke.mjs ./dist/qgenie-server
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.bin }}
-          path: ${{ matrix.asset }}
+          path: |
+            dist/${{ matrix.asset }}
+            dist/crates-${{ matrix.platform }}.txt
           if-no-files-found: error
-  publish:
-    if: github.event_name == 'push'
+  package:
     needs: build
     runs-on: ubuntu-22.04
     permissions:
@@ -62,18 +96,23 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Package verified Helper and platform resources
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          helper=$(node -p "require('./src-tauri/src/helper-release.json').name")
-          gh release download "helper-v$helper" -p helper.apk -D dist
-          python3 tools/pack-release.py
+      - name: Assemble platform archives
+        run: python3 tools/pack-release.py
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: |
+            dist/Qgenie-windows-x64.zip
+            dist/Qgenie-linux-x64.tar.gz
+          if-no-files-found: error
       - name: Sign checksums
+        if: github.event_name == 'push'
         env:
           QGENIE_UPDATE_PRIVATE_KEY: ${{ secrets.QGENIE_UPDATE_PRIVATE_KEY }}
         run: node tools/release.mjs
       - name: Publish immutable version
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

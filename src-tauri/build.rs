@@ -8,6 +8,14 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(release_bundle)");
     if std::env::var("QGENIE_RELEASE_BUNDLE").as_deref()==Ok("1") {
         println!("cargo:rustc-cfg=release_bundle");
+        println!("cargo:rerun-if-env-changed=QGENIE_HELPER_DIR");
+        let helper=std::env::var_os("QGENIE_HELPER_DIR").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "../dist".into());
+        for file in ["helper.apk", "helper-release.json"] {
+            let src=helper.join(file);
+            println!("cargo:rerun-if-changed={}",src.display());
+            std::fs::copy(src,out.join(file)).expect("Run tools/release-helper.py before bundling");
+        }
         println!("cargo:rerun-if-changed=../plugins");
         let files=std::process::Command::new("git").current_dir("..")
             .args(["ls-files","-z","plugins"]).output().expect("git ls-files");

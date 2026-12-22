@@ -25,7 +25,7 @@ try {
             if ($info.applicationId -ne 'com.qgenie.helper') { throw 'Unexpected helper package' }
             $v = $info.elements[0]
             $release = [ordered]@{code=$v.versionCode;name=$v.versionName;sha256=$hash} | ConvertTo-Json -Compress
-            $file = 'src-tauri/src/helper-release.json'
+            $file = 'src-tauri/src/helper-debug.json'
             if (!(Test-Path $file) -or (Get-Content $file -Raw).Trim() -ne $release) {
                 Set-Content $file $release -Encoding ascii
             }

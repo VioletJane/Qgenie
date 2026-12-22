@@ -220,7 +220,11 @@ pub struct Release {
 pub fn release() -> &'static Release {
     static RELEASE: OnceLock<Release> = OnceLock::new();
     RELEASE.get_or_init(|| {
-        serde_json::from_str(include_str!("helper-release.json")).expect("helper release")
+        #[cfg(release_bundle)]
+        let meta=include_str!(concat!(env!("OUT_DIR"),"/helper-release.json"));
+        #[cfg(not(release_bundle))]
+        let meta=include_str!("helper-debug.json");
+        serde_json::from_str(meta).expect("helper metadata")
     })
 }
 impl Capabilities {
@@ -239,18 +243,35 @@ pub fn check_emulator(adb: &str, serial: &str, avd: &str) -> Result<(), String> 
     Ok(())
 }
 
-fn upgrade(adb: &str, serial: &str, automatic: bool) -> Result<(), String> {
-    use sha2::{Digest, Sha256};
-    let path = crate::preinstall::find_source_helper_apk().ok_or("缺少内置 helper.apk")?;
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    if Sha256::digest(&bytes)
-        .iter()
-        .map(|v| format!("{v:02X}"))
-        .collect::<String>()
-        != release().sha256
-    {
-        return Err("助手安装包与当前发行版本不匹配，请检查 runtime/helper.apk".into());
+fn helper_matches(bytes:&[u8])->bool {
+    use sha2::{Digest,Sha256};
+    Sha256::digest(bytes).iter().map(|b|format!("{b:02X}")).collect::<String>() == release().sha256
+}
+
+// A binary-only update can also carry a new Helper. Never overwrite an existing user APK.
+fn verified_helper() -> Result<std::path::PathBuf,String> {
+    if let Some(path)=crate::preinstall::find_any_helper_apk() {
+        if std::fs::read(&path).is_ok_and(|bytes|helper_matches(&bytes)) { return Ok(path.into()); }
     }
+    #[cfg(release_bundle)]
+    {
+        use std::io::Write;
+        let bytes=include_bytes!(concat!(env!("OUT_DIR"),"/helper.apk"));
+        let dir=crate::paths::cache().join("helper");
+        std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+        let path=dir.join(format!("{}.apk",release().sha256));
+        match std::fs::File::create_new(&path) {
+            Ok(mut file)=>file.write_all(bytes).map_err(|e|e.to_string())?,
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),
+            Err(e)=>return Err(e.to_string()),
+        }
+        if std::fs::read(&path).is_ok_and(|b|helper_matches(&b)) {return Ok(path);}
+    }
+    Err("感知助手缺失或摘要不符，请检查 runtime/helper.apk".into())
+}
+
+fn upgrade(adb: &str, serial: &str, automatic: bool) -> Result<(), String> {
+    let path=verified_helper()?;
     forget(adb, serial);
     let before = probe(adb, serial);
     if !before.eligible(automatic) {
@@ -265,7 +286,7 @@ fn upgrade(adb: &str, serial: &str, automatic: bool) -> Result<(), String> {
     .unwrap_or_else(|e| e);
     if !output.lines().any(|line| line.trim() == "Success") {
         if output.contains("UPDATE_INCOMPATIBLE") || output.contains("signatures do not match") {
-            return Err("助手签名不一致，无法覆盖更新。未卸载原助手。".into());
+            return Err("助手签名不一致，已保留旧版。如需从调试版迁移，请手动卸载旧助手，再安装并重新授权。".into());
         }
         return Err(format!(
             "助手更新未确认，请刷新检查。{}",
@@ -317,8 +338,8 @@ fn configure_inner(adb: &str, serial: &str, action: Action) -> Result<(), String
             if action != Action::InstallAndEnable {
                 return Err("助手已卸载，请重新打开感知面板确认安装".into());
             }
-            let path = crate::preinstall::find_any_helper_apk().ok_or("未找到 helper.apk")?;
-            let result = adb_cmd(adb, serial, &["install", &path], 60000)?;
+            let path = verified_helper()?;
+            let result = adb_cmd(adb, serial, &["install", &path.to_string_lossy()], 60000)?;
             if !result.lines().any(|s| s.trim() == "Success") {
                 return Err(format!("助手安装失败：{result}"));
             }
@@ -357,6 +378,12 @@ fn configure_inner(adb: &str, serial: &str, action: Action) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn helper_integrity() {
+        assert!(!helper_matches(b"not an APK"));
+        #[cfg(release_bundle)]
+        assert!(helper_matches(include_bytes!(concat!(env!("OUT_DIR"),"/helper.apk"))));
+    }
     #[test]
     fn versions_and_update_policy() {
         let mut c=parse(&format!("shell\nbooted\ninstalled\n    versionCode=2 minSdk=29\n    versionName=1.1\nservices={HELPER_SVC}"));

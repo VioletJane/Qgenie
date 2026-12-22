@@ -1,17 +1,17 @@
-# Qgenie Server 预览版
+# Qgenie Server · Linux x64
 
 Linux x86-64 无界面入口与 Windows 桌面共用 qgenie_core、WebUI、Agent、设备和插件运行时。服务端构建不包含 Tauri、窗口、托盘、WebView 或桌面调试桥。Windows 桌面无需启动本服务。
 
 ## 启动
 
-预览包面向 x86-64 GNU/Linux，交叉编译目标为 glibc 2.31。请以普通用户运行。若使用源码，在仓库根目录先执行以下命令。
+发行包面向 x86-64 GNU/Linux，发布流水线在 Ubuntu 22.04 构建。请以普通用户运行。若使用源码，在仓库根目录先执行以下命令。
 
 ```sh
 cargo build --locked --release --manifest-path src-tauri/Cargo.toml --no-default-features --features server --bin qgenie-server
 cd src-tauri/target/release
 ```
 
-使用预览包时，解压进入程序目录即可。
+使用发行包时，解压后从包含 qgenie-server 的根目录执行命令。下文的 redroid/ 和 systemd 单元均相对此目录。源码用户可从 tools/ 取得对应文件。
 
 ```sh
 ./qgenie-server --home "$HOME/.local/share/qgenie" --port 8765
@@ -30,7 +30,7 @@ ssh -N -L 8765:127.0.0.1:8765 user@server
 - 目录按 --home、QGENIE_HOME、XDG_DATA_HOME/qgenie、HOME/.local/share/qgenie 顺序选择。请使用独立的绝对路径，切勿与运行中的桌面程序共用目录。
 - 只提供 WebUI。监听范围及令牌由服务启动配置控制。桌面文件选择器、外部控制通道和入站 MCP 服务不开放。保留主 Agent 的工具及审批机制。
 - 使用设备前需自行准备 Linux 版 ADB，默认路径为服务数据目录下的 runtime/android/platform-tools/adb。该路径缺少 adb 时，Linux 服务端会查找 PATH 中的 adb。网络工具使用内置 HTTP 与系统 CA 证书，插件运行时需 Node.js。独立安装的插件放在服务数据目录的 plugins 下。
-- 本包附带 ReDroid 管理脚本，不内置 Android 镜像、Docker、ADB、Helper APK、Node 或 Linux APK 工具链。已在 Ubuntu x86-64 上验证 WebUI、ADB、截图、scrcpy 视频流和 Node 插件调用。应用构建按下文单独启用。
+- 本包附带 ReDroid 管理脚本和 runtime/helper.apk，不内置 Android 镜像、Docker、ADB、Node 或 Linux APK 工具链。已在 Ubuntu x86-64 上验证 WebUI、ADB、截图、scrcpy 视频流和 Node 插件调用。应用构建按下文单独启用。
 
 ### 可选的应用工坊
 
@@ -85,7 +85,7 @@ start 首次执行时自动拉取、创建和启动，也可用 pull 或 create 
 
 ## 常驻服务
 
-1. 创建专用普通用户 qgenie，家目录 /var/lib/qgenie，权限 0700。将二进制安装到 /opt/qgenie/qgenie-server，将 qgenie-server.service 安装到 /etc/systemd/system。若需要开机自动加载 Binder，将 binder_linux 写入 /etc/modules-load.d/qgenie-redroid.conf。
+1. 创建专用普通用户 qgenie，家目录 /var/lib/qgenie，权限 0700。将 runtime/helper.apk 复制到 /var/lib/qgenie/runtime/helper.apk 并确保服务用户可读，将二进制安装到 /opt/qgenie/qgenie-server，将 qgenie-server.service 安装到 /etc/systemd/system。若需要开机自动加载 Binder，将 binder_linux 写入 /etc/modules-load.d/qgenie-redroid.conf。
 2. 在 /etc/qgenie/server.env 中设置 QGENIE_REDROID_SLOTS=1，多实例用逗号分隔。仅填写已分配给本服务的槽位。新槽位启动时自动添加本地 ADB 绑定，已有同地址的绑定保留原名。启动重试结束后可手动重新连接。取消自动连接时先从环境文件中移除相应编号，避免重启后重新绑定。
 3. 运行 sudo systemctl daemon-reload 和 sudo systemctl enable --now qgenie-server。修改环境文件后运行 sudo systemctl restart qgenie-server。WebUI 内的「断开」只断开 ADB，未安装管理组件时，停止容器使用管理员命令。自动启动的桌面端和容器互不依赖。
 4. 同一台机器上的其他进程也可能连接回环 ADB，请限制主机账户访问。通过 SSH 隧道使用 WebUI，避免在公网开放 8765、5037 和实例端口。
@@ -98,8 +98,8 @@ start 首次执行时自动拉取、创建和启动，也可用 pull 或 create 
 
 ```sh
 sudo install -d -o root -g root -m 0755 /opt/qgenie/manager
-sudo install -o root -g root -m 0644 tools/redroid/manager.py tools/redroid/images.py tools/redroid/engine.py /opt/qgenie/manager/
-sudo install -o root -g root -m 0644 tools/redroid/qgenie-manager.socket tools/redroid/qgenie-manager@.service /etc/systemd/system/
+sudo install -o root -g root -m 0644 redroid/manager.py redroid/images.py redroid/engine.py /opt/qgenie/manager/
+sudo install -o root -g root -m 0644 redroid/qgenie-manager.socket redroid/qgenie-manager@.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now qgenie-manager.socket
 sudo systemctl restart qgenie-server

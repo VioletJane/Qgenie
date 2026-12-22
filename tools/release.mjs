@@ -3,8 +3,8 @@ import {readFileSync, writeFileSync, statSync} from 'node:fs';
 import assert from 'node:assert/strict';
 
 const {QGENIE_UPDATE_REPO:repository, QGENIE_UPDATE_PUBLIC_KEY:pub, GITHUB_REF_NAME:tag}=process.env;
-const {version}=JSON.parse(readFileSync('src-tauri/tauri.conf.json'));
-assert.equal(readFileSync('src-tauri/Cargo.toml','utf8').match(/^version\s*=\s*"([^"]+)"/m)?.[1],version);
+const version=readFileSync('src-tauri/Cargo.toml','utf8').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+assert(version && !('version' in JSON.parse(readFileSync('src-tauri/tauri.conf.json'))),'Use the Cargo package version');
 assert.equal(tag,'v'+version);
 assert.match(version,/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/);
 assert.match(repository||'',/^[\w.-]+\/[\w.-]+$/);
