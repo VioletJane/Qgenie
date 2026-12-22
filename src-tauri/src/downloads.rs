@@ -38,7 +38,7 @@ pub struct Status {
     phase: String,
     component: Option<String>,
     target: Option<String>,
-    busy: bool,
+    pub(crate) busy: bool,
     done: u64,
     total: Option<u64>,
     message: String,

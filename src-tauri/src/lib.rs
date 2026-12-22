@@ -49,6 +49,8 @@ mod store;
 mod tool;
 mod ui;
 mod http;
+mod github;
+mod update;
 mod websearch;
 mod webui;
 mod workshop;
@@ -850,6 +852,20 @@ fn now_secs() -> f64 {
 }
 
 #[cfg_attr(feature="desktop", tauri::command)]
+async fn software_check(preview:bool,force:bool)->Result<serde_json::Value,String>{
+    update::check(preview,force).await
+}
+
+#[cfg_attr(feature="desktop", tauri::command)]
+async fn software_update(app:AppHandle,version:String,preview:bool)->Result<(),String>{
+    let st=app.state::<AppState>();
+    update::apply(&st,version,preview).await?;
+    #[cfg(feature="desktop")]
+    quit_app(app.clone(),Vec::new());
+    Ok(())
+}
+
+#[cfg_attr(feature="desktop", tauri::command)]
 fn env_info(state: State<'_, AppState>) -> serde_json::Value {
     // 设置面板的「设备与连接 / 数据与存储 / 关于」要用这几个路径和版本号，
     // 都在这里一并给出，省得前端各拼各的（拼错了用户按路径找不到东西）
@@ -867,6 +883,7 @@ fn env_info(state: State<'_, AppState>) -> serde_json::Value {
             "dataDir": data_dir,
             "workDir": work_dir,
             "version": env!("CARGO_PKG_VERSION"),
+            "updateConfigured":update::configured(),
             "perf": std::env::var_os("QGENIE_PERF").is_some(),
             "probe": std::env::var_os("QGENIE_PROBE").is_some(),
         }),
@@ -876,6 +893,7 @@ fn env_info(state: State<'_, AppState>) -> serde_json::Value {
             "dataDir": data_dir,
             "workDir": work_dir,
             "version": env!("CARGO_PKG_VERSION"),
+            "updateConfigured":update::configured(),
         }),
     }
 }
@@ -6476,6 +6494,26 @@ fn reveal_main_window(app: &AppHandle) {
 #[cfg(feature="desktop")]
 fn app_ready(app: AppHandle) {
     reveal_main_window(&app);
+    #[cfg(windows)]
+    if let (Ok(exe),Ok(name))=(std::env::current_exe(),std::env::var("QGENIE_UPDATE_CLEAN")) {
+        if name.strip_prefix("Qgenie-update-").and_then(|s|s.strip_suffix(".exe"))
+            .is_some_and(|s|s.parse::<u32>().is_ok()) {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                let _=std::fs::remove_file(exe.with_file_name(name));
+            });
+        }
+    }
+    #[cfg(windows)]
+    if std::env::var_os("QGENIE_UPDATE_BOOT").is_some() {
+        if let Ok(exe)=std::env::current_exe() {
+            use std::io::Write;
+            let pid=std::process::id();
+            if let Ok(mut f)=std::fs::File::create_new(exe.with_extension(format!("{pid}.ready"))) {
+                let _=write!(f,"{pid}");
+            }
+        }
+    }
 }
 
 /// 统一 WebUI RPC 分发器：直接复用主进程的全部 Tauri 命令逻辑（兼容 camelCase 与 snake_case 入参）。
@@ -7071,6 +7109,13 @@ pub(crate) fn dispatch_web_rpc(
 
         // ---- 插件管理 ----
         "capabilities_get" => Ok(capabilities_get()),
+        "software_check" => run_async(software_check(arg_opt(&args,"preview","").unwrap_or(false),arg_opt(&args,"force","").unwrap_or(false))),
+        "software_update" => {
+            #[cfg(feature="desktop")]
+            return Err("请从桌面程序更新".into());
+            #[cfg(not(feature="desktop"))]
+            to_val(run_async(software_update(app.clone(),arg_req(&args,"version","")?,arg_opt(&args,"preview","").unwrap_or(false)))?)
+        }
         "plugins_list" => Ok(plugins_list()),
         "plugin_market" => run_async(plugin_market(arg_opt(&args,"query","").unwrap_or_default(),arg_opt(&args,"refresh","").unwrap_or(false))),
         "plugin_market_install" => run_async(plugin_market_install(st,arg_req(&args,"repo","")?,arg_req(&args,"id","")?,
@@ -7205,6 +7250,11 @@ fn stop_services(app: &AppHandle) {
 
 #[cfg(feature="desktop")]
 pub fn desktop() {
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref()==Some("--apply-update") {
+        if let Err(e)=update::helper(){eprintln!("{e}");std::process::exit(1);}
+        return;
+    }
     if let Err(e) = paths::init() {
         eprintln!("存储初始化失败：{e}。请使用可写目录或指定 QGENIE_HOME。");
         #[cfg(windows)]
@@ -7373,6 +7423,8 @@ pub fn desktop() {
             debug_log,
             app_ready,
             env_info,
+            software_check,
+            software_update,
             set_title,
             window_theme,
             win_action,

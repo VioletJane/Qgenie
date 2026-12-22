@@ -60,6 +60,10 @@ static STOP: AtomicBool = AtomicBool::new(false);
 extern "C" fn stop(_:libc::c_int) { STOP.store(true,Ordering::Relaxed); }
 
 pub fn server(token: Option<String>) -> Result<(),String> {
+    #[cfg(target_os="linux")]
+    if std::env::args().nth(1).as_deref()==Some("--apply-update") {
+        return crate::update::helper();
+    }
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|s|s=="--help" || s=="-h") { println!("{HELP}"); return Ok(()); }
     let opts = parse(args)?;
@@ -126,6 +130,11 @@ pub fn server(token: Option<String>) -> Result<(),String> {
         }
     }
     eprintln!("Qgenie WebUI listening on {}",status.bind_addr);
+    #[cfg(target_os="linux")]
+    if std::env::var_os("NOTIFY_SOCKET").is_some() {
+        let ready=std::process::Command::new("/usr/bin/systemd-notify").arg("--ready").status();
+        if !ready.is_ok_and(|s|s.success()){return Err("systemd 就绪通知失败".into());}
+    }
     if opts.eof {
         std::thread::spawn(|| {
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());

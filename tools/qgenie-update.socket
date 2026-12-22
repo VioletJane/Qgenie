@@ -1,0 +1,14 @@
+[Unit]
+Description=Qgenie signed binary update
+
+[Socket]
+ListenStream=/run/qgenie-update.sock
+SocketUser=root
+SocketGroup=qgenie
+SocketMode=0660
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

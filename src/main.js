@@ -211,7 +211,7 @@ function webInvoke(cmd,args,signal) {
   return fetch('/api/invoke/' + encodeURIComponent(cmd), {
     method: 'POST', signal,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(cmd.startsWith('plugin_market') && {'X-Qgenie-Market':'1'}), ...(/^(workshop_|developer_|component_)/.test(cmd) && {'X-Qgenie-Workshop':'1'}) },
+    headers: { 'Content-Type': 'application/json', ...(cmd.startsWith('software_') && {'X-Qgenie-Update':'1'}), ...(cmd.startsWith('plugin_market') && {'X-Qgenie-Market':'1'}), ...(/^(workshop_|developer_|component_)/.test(cmd) && {'X-Qgenie-Workshop':'1'}) },
     body: JSON.stringify(args || {}),
   }).then(async (res) => {
     if (res.status === 401) {
@@ -12718,7 +12718,7 @@ function setPick(p) {
     $('rdResources').hidden=!rdHost();
     if(rdHost())rdImages(true);
   }
-  if (p==='about')fillAbout();
+  if (p==='about') { fillAbout(); if (!updateSeen) checkSoftware(false); }
 
   if (p==='connection')loadScreenOpts();
   if (p==='network'){
@@ -17346,6 +17346,69 @@ function refreshEnvRows() {
     if (el) el.title = el.textContent;
   });
 }
+
+const updateChannel=$('updateChannel'), updateButton=$('updateCheck'), updateAuto=$('updateAuto');
+let updateSeen=false, updateTarget='', updating=false;
+setSwitch('updateAuto',localStorage.getItem('updateAuto')!=='off');
+updateChannel.value=localStorage.getItem('updateChannel')==='preview'?'preview':'stable';
+toggleSwitch('updateAuto',on=>localStorage.setItem('updateAuto',on?'on':'off'));
+updateChannel.onchange=()=>{
+  localStorage.setItem('updateChannel',updateChannel.value);
+  checkSoftware(false);
+};
+setTimeout(()=>{
+  if (ENV_INFO?.updateConfigured && !updateSeen && updateAuto.getAttribute('aria-checked')==='true') checkSoftware(false);
+},30000);
+
+async function checkSoftware(force, install=false) {
+  if (updating) return;
+  const preview=updateChannel.value==='preview', note=$('updateNote');
+  if (install && !confirm('更新至 '+updateTarget+' 并重启 Qgenie？'+(preview?' 预览版可能不稳定。':''))) return;
+  updating=updateSeen=updateChannel.disabled=updateButton.disabled=true;
+  note.textContent=install?'正在下载并校验…':'正在检查…';
+  try {
+    if (!install) updateTarget='';
+    $('updateLink').hidden=true;
+    if (install) {
+      await invoke('software_update',{version:updateTarget,preview});
+      note.textContent='正在重启，连接恢复后请刷新页面';
+      if (IS_WEB_MODE) {
+        for (let i=0;i<36;i++) {
+          await new Promise(resolve=>setTimeout(resolve,3000));
+          try {
+            const env=await webInvoke('env_info',{},AbortSignal.timeout(3000));
+            if (env?.version===updateTarget) { location.reload(); return; }
+          } catch {}
+        }
+        note.textContent='尚未确认新版启动，请刷新页面核对版本';
+      }
+      return;
+    }
+    const data=ENV_INFO?.updateConfigured===false ? null : await invoke('software_check',{preview,force});
+    document.querySelector('.set-item[data-p="about"]')?.classList.toggle('update-available',!!data?.available && !!data.configured);
+    if (!data?.configured) {
+      note.textContent='暂未配置更新仓库';
+      $('updateControls').hidden=$('updatePref').hidden=true;
+    } else if (!data.available) note.textContent='已是最新版本';
+    else {
+      const canInstall=data.supported && (!IS_WEB_MODE || ENV_INFO?.standalone);
+      note.textContent='发现新版本 '+data.version;
+      if (data.url && IS_WEB_MODE) {
+        $('updateLink').href=data.url;
+        $('updateLink').hidden=false;
+      }
+      if (canInstall) updateTarget=data.version;
+      else note.textContent+=IS_WEB_MODE && !ENV_INFO?.standalone?' · 请在桌面端更新':' · 请手动更新';
+    }
+  } catch (e) { note.textContent=String(e?.message||e); }
+  finally {
+    if (install) updateTarget='';
+    updateButton.textContent=updateTarget?'立即更新':'检查更新';
+    updateButton.classList.toggle('primary',!!updateTarget);
+    updating=updateChannel.disabled=updateButton.disabled=false;
+  }
+}
+updateButton.onclick=()=>checkSoftware(true,!!updateTarget);
 
 function fillAbout() {
   const e = ENV_INFO || {};

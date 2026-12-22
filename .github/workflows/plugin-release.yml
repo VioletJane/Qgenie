@@ -1,0 +1,61 @@
+name: Single plugin release
+on:
+  workflow_call:
+    secrets:
+      PLUGIN_PRIVATE_KEY:
+        required: true
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Sign tracked plugin files
+        env:
+          PLUGIN_PRIVATE_KEY: ${{ secrets.PLUGIN_PRIVATE_KEY }}
+          REPO_ID: ${{ github.repository_id }}
+        shell: node {0}
+        run: |
+          const fs=require('node:fs'), crypto=require('node:crypto'), assert=require('node:assert/strict');
+          const {execFileSync}=require('node:child_process');
+          const key=crypto.createPrivateKey({key:Buffer.from(process.env.PLUGIN_PRIVATE_KEY,'base64'),type:'pkcs8',format:'der'});
+          delete process.env.PLUGIN_PRIVATE_KEY;
+          const pk=crypto.createPublicKey(key),repository=Number(process.env.REPO_ID);
+          assert.equal(pk.asymmetricKeyType,'ed25519');
+          assert(Number.isSafeInteger(repository) && repository>0);
+          const files=execFileSync('git',['ls-files','-z','plugin']).toString().split('\0').filter(Boolean)
+            .map(s=>s.slice(7)).filter(s=>s!=='qgenie.sig').sort((a,b)=>Buffer.compare(Buffer.from(a),Buffer.from(b)));
+          assert(files.length<800 && files.includes('manifest.json'));
+          const hash=crypto.createHash('sha256');
+          let bytes=0;
+          for(const name of files){
+            const path='plugin/'+name, s=fs.lstatSync(path);
+            assert(s.isFile() && !name.split('/').some(p=>['.git','node_modules','target','..'].includes(p)));
+            assert((bytes+=s.size)<=(32<<20)-512);
+            hash.update(name).update(Buffer.from([0])).update(crypto.createHash('sha256').update(fs.readFileSync(path)).digest());
+          }
+          const m=JSON.parse(fs.readFileSync('plugin/manifest.json'));
+          assert.match(m.version,/^\d+(\.\d+){0,2}$/);
+          assert.equal(process.env.GITHUB_REF_NAME,'v'+m.version);
+          const data=Buffer.from(['qgenie-plugin-v1',repository,hash.digest('hex')].join('\n'));
+          const proof={repository,key:Buffer.from(pk.export({format:'jwk'}).x,'base64url').toString('base64'),
+            signature:crypto.sign(null,data,key).toString('base64')};
+          fs.writeFileSync('release-input.json',JSON.stringify({files,proof}),{flag:'wx'});
+      - name: Archive and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I - <<'PY'
+          import json,zipfile
+          data=json.load(open('release-input.json'))
+          with zipfile.ZipFile('plugin.zip','x',zipfile.ZIP_DEFLATED) as z:
+              for name in data['files']:
+                  z.write('plugin/'+name,name)
+              z.writestr('qgenie.sig',json.dumps(data['proof']))
+          PY
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes plugin/manifest.json plugin.zip

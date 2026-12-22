@@ -3,6 +3,24 @@ fn main() {
     use sha2::{Digest, Sha256};
     use std::io::Write;
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    // Only release builds explicitly opt in. Never include untracked local plugin data.
+    println!("cargo:rerun-if-env-changed=QGENIE_RELEASE_BUNDLE");
+    println!("cargo:rustc-check-cfg=cfg(release_bundle)");
+    if std::env::var("QGENIE_RELEASE_BUNDLE").as_deref()==Ok("1") {
+        println!("cargo:rustc-cfg=release_bundle");
+        println!("cargo:rerun-if-changed=../plugins");
+        let files=std::process::Command::new("git").current_dir("..")
+            .args(["ls-files","-z","plugins"]).output().expect("git ls-files");
+        assert!(files.status.success());
+        let mut data=String::from("&[\n");
+        for file in std::str::from_utf8(&files.stdout).unwrap().split_terminator('\0') {
+            let (id,name)=file.strip_prefix("plugins/").unwrap().split_once('/').unwrap();
+            let path=std::path::Path::new("..").join(file);
+            assert!(path.is_file() && !path.is_symlink());
+            data.push_str(&format!("({id:?},{name:?},include_bytes!({:?}) as &[u8]),\n",path.canonicalize().unwrap()));
+        }
+        std::fs::write(out.join("official.rs"),data+"]").unwrap();
+    }
     for file in ["index.html", "main.js", "style.css", "logo.png", "favicon.ico"] {
         let path = if file == "favicon.ico" { "icons/icon.ico".into() } else { format!("../src/{file}") };
         println!("cargo:rerun-if-changed={path}");

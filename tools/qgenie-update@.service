@@ -1,0 +1,15 @@
+[Unit]
+Description=Apply verified Qgenie update
+
+[Service]
+ExecStart=/opt/qgenie/qgenie-server --apply-update
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=300
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/qgenie
+UMask=0022

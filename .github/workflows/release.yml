@@ -1,0 +1,83 @@
+name: Qgenie release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  QGENIE_RELEASE_BUNDLE: '1'
+  QGENIE_OFFICIAL_ED25519: ${{ vars.QGENIE_OFFICIAL_ED25519 }}
+  QGENIE_UPDATE_REPO: ${{ vars.QGENIE_UPDATE_REPO }}
+  QGENIE_UPDATE_PUBLIC_KEY: ${{ vars.QGENIE_UPDATE_PUBLIC_KEY }}
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            bin: qgenie
+            asset: Qgenie.exe
+            features: --features custom-protocol
+          - os: ubuntu-22.04
+            bin: qgenie-server
+            asset: qgenie-server
+            features: --no-default-features --features server
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: github.event_name == 'push'
+        run: node tools/release.mjs --check
+      - name: Test and build
+        working-directory: src-tauri
+        run: |
+          set -eu
+          cargo test --locked ${{ matrix.features }} --lib -- update::tests 官方插件预装
+          cargo build --locked --release ${{ matrix.features }} --bin ${{ matrix.bin }}
+          cp "target/release/${{ matrix.asset }}" "../${{ matrix.asset }}"
+      - if: runner.os == 'Linux'
+        run: node tools/server-smoke.mjs ./qgenie-server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.bin }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Package verified Helper and platform resources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          helper=$(node -p "require('./src-tauri/src/helper-release.json').name")
+          gh release download "helper-v$helper" -p helper.apk -D dist
+          python3 tools/pack-release.py
+      - name: Sign checksums
+        env:
+          QGENIE_UPDATE_PRIVATE_KEY: ${{ secrets.QGENIE_UPDATE_PRIVATE_KEY }}
+        run: node tools/release.mjs
+      - name: Publish immutable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" \
+            dist/{latest.json,Qgenie.exe,qgenie-server,Qgenie-windows-x64.zip,Qgenie-linux-x64.tar.gz}

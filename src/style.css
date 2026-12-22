@@ -1747,6 +1747,9 @@ body.managing .tb-context{display:none;}
 .s-hint{font-size:11px;color:var(--text-3);padding:10px 2px;line-height:1.7;}
 
 /* 关于 */
+.set-item.update-available::after{content:"";width:6px;height:6px;background:var(--agent);border-radius:50%;margin-left:auto;}
+#updateLink[hidden],#updateControls[hidden],#updatePref[hidden]{display:none;}
+#updateNote{overflow-wrap:anywhere;}
 .s-about{display:flex;align-items:center;gap:14px;padding:16px;margin-top:12px;}
 .s-logo{
   width:46px;height:46px;flex:0 0 auto;border-radius:12px;

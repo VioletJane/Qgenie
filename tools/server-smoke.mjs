@@ -47,6 +47,14 @@ try {
   const login=await fetch(url+'/api/auth/login',{method:'POST',body:JSON.stringify({token})});
   assert.equal(login.status,200);
   const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
+  for(const cmd of ['software_check','software_update']){
+    assert.equal((await rpc(cmd,headers)).status,403);
+    assert.equal((await rpc(cmd,{...headers,'X-Qgenie-Update':'1','Sec-Fetch-Site':'cross-site'})).status,403);
+  }
+  if(!process.env.QGENIE_UPDATE_REPO) {
+    const result=await (await rpc('software_check',{...headers,'X-Qgenie-Update':'1'})).json();
+    assert.deepEqual(result.data,{configured:false});
+  }
   for(const cmd of ['plugin_market','plugin_market_install']){
     assert.equal((await rpc(cmd,headers)).status,403);
     assert.equal((await rpc(cmd,{...headers,'X-Qgenie-Market':'1','Sec-Fetch-Site':'cross-site'})).status,403);

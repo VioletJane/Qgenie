@@ -43,6 +43,8 @@ pub const OFFICIAL_PLUGINS: &[(&str, &str, &str, &str)] = &[
     (PUBLIC_BROWSER, "大肥鱼", "big-fat-fish", "1.1.0"),
     ("com.qgenie.adb-terminal", "迷你 ADB 终端", "adb-terminal", "0.1.0"),
     ("com.qgenie.apk-watch", "APK 热装监听", "apk-watch", "0.1.0"),
+    #[cfg(release_bundle)]
+    ("com.qgenie.test-workshop","测试工坊","test-workshop","0.8.0"),
     (WORKSHOP, "应用工坊", "workshop", "1.6.0"),
     ("com.qgenie.themes", "主题工坊", "theme", "1.1.0"),
 ];
@@ -2195,6 +2197,14 @@ fn template(id: &str, name: &str, kind: &str) -> Result<BTreeMap<String,Vec<u8>>
     let id = id.trim();
     if !id_ok(id) {
         return Err("id 只能用字母、数字、点和短横线，例如 com.you.demo".into());
+    }
+    #[cfg(release_bundle)]
+    if OFFICIAL_PLUGINS.iter().any(|&(oid,_,k,_)| oid==id && k==kind) {
+        static FILES:&[(&str,&str,&[u8])]=include!(concat!(env!("OUT_DIR"),"/official.rs"));
+        let files:BTreeMap<_,_>=FILES.iter().filter(|f|f.0==id)
+            .map(|&(_,name,data)|(name.to_owned(),data.to_vec())).collect();
+        if !files.contains_key(MANIFEST) {return Err(format!("发行包缺少 {id}"));}
+        return Ok(files);
     }
     let name = if name.trim().is_empty() { "新插件" } else { name.trim() };
     // 工具名不能用点：模型那边的工具名是下划线风格的标识符

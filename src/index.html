@@ -1888,6 +1888,20 @@
         </div>
       </div>
       <div class="s-card">
+        <div class="s-row" data-title="软件更新 版本 GitHub">
+          <div class="grow">
+            <div class="s-t">软件更新</div>
+            <div class="s-sub" id="updateNote" role="status">尚未检查</div>
+            <a id="updateLink" class="s-sub" target="_blank" rel="noopener noreferrer" hidden>发行说明</a>
+          </div>
+          <div class="s-ctl" id="updateControls">
+            <select id="updateChannel" aria-label="更新通道"><option value="stable">稳定版</option><option value="preview">预览版</option></select>
+            <button class="s-btn" id="updateCheck" type="button">检查更新</button>
+          </div>
+        </div>
+        <div class="s-row" id="updatePref"><span class="grow s-t">启动后自动检查</span><button type="button" class="sw" role="switch" aria-label="启动后自动检查" id="updateAuto"></button></div>
+      </div>
+      <div class="s-card">
         <div class="s-kv">
           <dt>加速器</dt><dd id="aboutAccel">—</dd>
           <dt>GPU</dt><dd id="aboutGpu">—</dd>

@@ -29,7 +29,7 @@ pub(super) fn compatible(m: &Manifest) -> Result<(),String> {
 pub(super) fn supports(api:Option<u32>,min_host:Option<&str>,platforms:&[String])->Result<(),String>{
     if api.is_some_and(|api|api != 2) { return Err("当前宿主只支持插件 API 2".into()); }
     if let Some(min) = min_host {
-        if version(min)? > version(env!("CARGO_PKG_VERSION"))? { return Err(format!("需要 Qgenie {min} 或更高版本")); }
+        if version(min)? > version(env!("CARGO_PKG_VERSION").split('-').next().unwrap())? { return Err(format!("需要 Qgenie {min} 或更高版本")); }
     }
     if !platforms.is_empty() && !platforms.iter().any(|p|p==std::env::consts::OS) {
         return Err(format!("仅支持 {}",platforms.join("、")));
@@ -313,7 +313,7 @@ mod tests {
         m.platforms=vec![std::env::consts::OS.into()];
         m.min_host=Some("999.1".into());
         assert!(compatible(&m).is_err());
-        m.min_host=Some(env!("CARGO_PKG_VERSION").into());
+        m.min_host=Some(env!("CARGO_PKG_VERSION").split('-').next().unwrap().into());
         assert!(compatible(&m).is_ok());
     }
 

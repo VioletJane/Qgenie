@@ -11,6 +11,7 @@ default-run = "qgenie"
 default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-build"]
 server = []
+custom-protocol = ["tauri/custom-protocol"]
 
 [lib]
 name = "qgenie_core"
@@ -31,6 +32,7 @@ sha2 = "0.11"
 tauri-build = { optional = true, version = "2", features = [] }
 
 [dependencies]
+semver = "1"
 ring = "0.17"
 getrandom = "0.3"
 url = "2"

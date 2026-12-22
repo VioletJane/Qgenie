@@ -1409,6 +1409,10 @@ fn dispatch_http_req(
         } else {
             serde_json::from_slice(body).unwrap_or_else(|_| serde_json::json!({}))
         };
+        if cmd.starts_with("software_") && (req.headers.get("x-qgenie-update").map(String::as_str)!=Some("1")
+            || req.headers.get("sec-fetch-site").is_some_and(|s|s!="same-origin")) {
+            return write_json(writer,"403 Forbidden",&serde_json::json!({"ok":false,"error":"请从关于页面操作"}),&cache_no,keep_alive).is_ok();
+        }
         if cmd.starts_with("plugin_market") && (req.headers.get("x-qgenie-market").map(String::as_str)!=Some("1")
             || req.headers.get("sec-fetch-site").is_some_and(|s|s!="same-origin")) {
             return write_json(writer,"403 Forbidden",&serde_json::json!({"ok":false,"error":"请从市场页面操作"}),&cache_no,keep_alive).is_ok();
