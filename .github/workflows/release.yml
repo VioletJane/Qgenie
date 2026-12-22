@@ -86,7 +86,7 @@ jobs:
           if-no-files-found: error
   package:
     needs: build
-    runs-on: ubuntu-22.04
+    runs-on: windows-latest
     permissions:
       contents: write
     timeout-minutes: 15
@@ -97,12 +97,20 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Assemble platform archives
-        run: python3 tools/pack-release.py
+        run: |
+          python -B tools/pack-release.py
+          python -B tools/check-archives.py
+      - name: Build and test current-user installer
+        shell: powershell
+        run: |
+          ./tools/build-setup.ps1
+          ./tools/test-setup.ps1
       - if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: preview
           path: |
+            dist/Qgenie-setup-x64.exe
             dist/Qgenie-windows-x64.zip
             dist/Qgenie-linux-x64.tar.gz
           if-no-files-found: error
@@ -112,6 +120,7 @@ jobs:
           QGENIE_UPDATE_PRIVATE_KEY: ${{ secrets.QGENIE_UPDATE_PRIVATE_KEY }}
         run: node tools/release.mjs
       - name: Publish immutable version
+        shell: bash
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -119,4 +128,4 @@ jobs:
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" \
-            dist/{latest.json,Qgenie.exe,qgenie-server,Qgenie-windows-x64.zip,Qgenie-linux-x64.tar.gz}
+            dist/{latest.json,setup.json,Qgenie-setup-x64.exe,Qgenie.exe,qgenie-server,Qgenie-windows-x64.zip,Qgenie-linux-x64.tar.gz}

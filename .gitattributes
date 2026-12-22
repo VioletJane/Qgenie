@@ -1,0 +1,5 @@
+# Linux service scripts are also packed from Windows checkouts.
+/tools/qgenie-* text eol=lf
+/tools/redroid/*.py text eol=lf
+/tools/redroid/*.socket text eol=lf
+/tools/redroid/*.service text eol=lf

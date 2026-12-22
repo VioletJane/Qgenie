@@ -25,5 +25,11 @@ if (!process.argv.includes('--check')) {
   const data=Buffer.from(['qgenie-release-v1',...Object.values(release)].join('\n'));
   release.signature=sign(null,data,key).toString('base64');
   assert(verify(null,data,pk,Buffer.from(release.signature,'base64')));
+  // Keep the v1 updater manifest byte-compatible with existing clients.
+  const setup={repository,version,setup:hash('Qgenie-setup-x64.exe',256<<20)};
+  const message=Buffer.from(['qgenie-setup-v1',repository,version,setup.setup].join('\n'));
+  setup.signature=sign(null,message,key).toString('base64');
+  assert(verify(null,message,pk,Buffer.from(setup.signature,'base64')));
+  writeFileSync('dist/setup.json',JSON.stringify(setup,null,2),{flag:'wx'});
   writeFileSync('dist/latest.json',JSON.stringify(release,null,2),{flag:'wx'});
 }
