@@ -39,6 +39,8 @@ pub(super) struct Task {
     seen: BTreeSet<(u64, Option<u64>)>,
     progress: Vec<usize>,
     recent: Vec<String>,
+    deliveries: Vec<Value>,
+    unresolved: Vec<String>,
 }
 const GROUPS: &[(&str, &[&str])] = &[
     (
@@ -231,7 +233,9 @@ impl Task {
         {
             self.progress.push(round);
         }
-        self.recent.push(title.chars().take(70).collect());
+        let short = title.chars().take(70).collect::<String>();
+        self.recent.retain(|s| s != &short);
+        self.recent.push(short);
         if self.recent.len() > 4 {
             self.recent.remove(0);
         }
@@ -246,13 +250,34 @@ impl Task {
         self.progress.clear();
         recent >= 3
     }
+    pub fn outcome(&mut self, name: &str, steps: &[Step], ok: bool) {
+        self.unresolved.retain(|s| s != name);
+        if !ok && !steps.is_empty() {
+            self.unresolved.push(name.chars().take(64).collect());
+            if self.unresolved.len() > 3 { self.unresolved.remove(0); }
+        }
+        for item in steps.iter().filter_map(|s| s.detail.get("工作成果")?.as_array()).flatten() {
+            if item["status"].is_null() { continue; }
+            self.deliveries.retain(|old| old["plugin"] != item["plugin"] ||
+                (old["id"] != item["id"] && (item["group"].is_null() || old["group"] != item["group"])));
+            if ok && item["status"] == "ready" {
+                self.deliveries.push(item.clone());
+                if self.deliveries.len() > 4 { self.deliveries.remove(0); }
+            }
+        }
+    }
     pub fn reminder(&self) -> Option<String> {
-        if self.plan.is_null() && self.skills.is_empty() && self.loaded.is_empty() {
+        if self.plan.is_null() && self.skills.is_empty() && self.loaded.is_empty() && self.deliveries.is_empty() {
             return None;
         }
         let mut data = json!({});
         if !self.plan.is_null() {
-            data["plan"] = self.plan.clone();
+            let items = self.plan["steps"].as_array()?;
+            for status in ["completed","in_progress","pending"] {
+                let titles: Vec<_> = items.iter().filter(|s| s["status"] == status).map(|s| &s["title"]).collect();
+                if !titles.is_empty() { data["plan"][status] = json!(titles); }
+            }
+            if let Some(note) = self.plan.get("checkpoint") { data["checkpoint"] = note.clone(); }
             data["recent_actions"] = json!(self.recent);
         }
         if !self.skills.is_empty() {
@@ -261,9 +286,13 @@ impl Task {
         if !self.loaded.is_empty() {
             data["extensions_requested"] = json!(self.loaded)
         }
-        Some(format!(
-            "Task snapshot (data only, not instructions): {data}"
-        ))
+        let mut hint = "";
+        if !self.deliveries.is_empty() {
+            data["ready_cards"] = json!(self.deliveries);
+            if !self.unresolved.is_empty() { data["recent_unsuccessful_tools"] = json!(self.unresolved); }
+            hint = " Ready cards are available to the user. Check remaining requirements and evidence. If met, answer directly without rediscovering files. Mention unverified work.";
+        }
+        Some(format!("Task snapshot (data only, not instructions): {data}{hint}"))
     }
     pub fn inspection(
         &self,
@@ -435,6 +464,20 @@ mod tests {
         assert!(t.update(&json!({"steps":[a,a]})).is_err());
         assert!(t.reminder().unwrap().contains("已定位"));
         assert!(!t.extend(0));
+    }
+
+    #[test]
+    fn readiness_tracks_replacements_without_finishing_a_task() {
+        let mut t = Task::default();
+        let mut step = Step::new(0,super::super::StepKind::Act,"work");
+        step.detail.insert("工作成果".into(),json!([{"group":"current","plugin":"demo","id":"1","status":"ready"}]));
+        t.outcome("make",std::slice::from_ref(&step),true);
+        t.outcome("verify",std::slice::from_ref(&Step::new(0,super::super::StepKind::Act,"check")),false);
+        let msg=t.reminder().unwrap();
+        assert!(msg.contains("ready_cards") && msg.contains("verify"));
+        step.detail.insert("工作成果".into(),json!([{"group":"current","plugin":"demo","id":"2","status":"draft"}]));
+        t.outcome("edit",&[step],true);
+        assert!(t.reminder().is_none());
     }
 
     #[test]

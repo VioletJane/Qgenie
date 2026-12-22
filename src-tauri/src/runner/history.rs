@@ -50,6 +50,78 @@ fn method(call: &Value) -> String {
     name.chars().take(48).collect()
 }
 
+// Only touch successful observations from this run. Keep message order, call IDs,
+// assistant arguments and the latest four rounds intact for protocol/cache reuse.
+#[derive(Default)]
+pub(super) struct Observations(Vec<(usize, usize, String, String)>);
+
+impl Observations {
+    pub fn record(&mut self, round: usize, index: usize, call: &super::ToolCall) {
+        if matches!(call.name.as_str(), "screen"|"tap"|"tap_xy"|"gesture"|"scroll"|"open"|"key"|"type"|
+            "device_flow"|"list_files"|"app_info"|"inspect_apk"|"read_skill"|"load_tools") {
+            self.0.push((round,index,call.id.clone(),call.name.clone()));
+        }
+    }
+
+    pub fn reduce(&mut self, round: usize, messages: &mut [Value]) -> usize {
+        if round < 8 || round % 8 != 0 { return 0; }
+        let mut seen = std::collections::HashSet::new();
+        let mut newer_view = false;
+        let mut saved = 0;
+        for (at,index,id,name) in self.0.iter().rev() {
+            let Some(msg) = messages.get_mut(*index) else { continue };
+            if msg["role"] != "tool" || msg["tool_call_id"].as_str() != Some(id) { continue; }
+            let Some(text) = msg["content"].as_str() else { continue };
+            let page = text.contains("（编号只在本次有效）") || text.contains("当前编号（共");
+            let stale = page && newer_view;
+            newer_view |= page;
+            let duplicate = !page && text.len() > 240 &&
+                matches!(name.as_str(),"list_files"|"app_info"|"inspect_apk"|"read_skill"|"load_tools") &&
+                !seen.insert((name, text.to_owned()));
+            if at + 4 > round { continue; }
+            let short = if stale {
+                // Drop only expired numbered rows. Keep transitions, snapshot names and other evidence.
+                let mut lines = text.lines().filter(|line| {
+                    let Some((n,_)) = line.strip_prefix('[').and_then(|s|s.split_once("] ")) else {
+                        return !matches!(*line,"顶部"|"中部"|"底部") && !line.starts_with("当前编号（共");
+                    };
+                    n.parse::<usize>().is_err()
+                }).collect::<Vec<_>>().join("\n");
+                lines.push_str("\n（旧控件表已省略）");
+                lines
+            } else if duplicate {
+                "与后续同工具返回内容相同，已合并。".into()
+            } else { continue };
+            if text.len() > short.len() + 100 {
+                saved += text.len()-short.len();
+                msg["content"] = Value::String(short);
+            }
+        }
+        self.0.retain(|(at, ..)| at + 4 > round);
+        saved
+    }
+}
+
+#[test]
+fn lightweight_reduction_keeps_fresh_views_and_untracked_evidence() {
+    let mut views = Observations::default();
+    let tree = format!("共 20 项（编号只在本次有效）\n{}\n已暂存初始页", "[1] 文本 abc\n".repeat(20));
+    let mut m = vec![json!({"role":"user","content":"目标：不要删除"})];
+    for (i,name) in ["screen","app_info","error","app_info","screen"].iter().enumerate() {
+        let text = if *name == "app_info" { "ok".repeat(160) } else { tree.clone() };
+        if *name != "error" { views.0.push((i*2,m.len(),i.to_string(),name.to_string())); }
+        m.push(super::engine::result(&i.to_string(),&text));
+    }
+    let old=m.clone();
+    assert_eq!(views.reduce(7,&mut m),0);
+    assert!(views.reduce(8,&mut m)>0);
+    assert!(m[1]["content"].as_str().unwrap().contains("已暂存初始页"));
+    assert_ne!(m[2],old[2]);
+    assert_eq!(m[0],old[0]);
+    assert_eq!(m[3..],old[3..]);
+    assert_eq!(m[1]["tool_call_id"],"0");
+}
+
 #[derive(Default)]
 pub(super) struct Policy {
     pub events: Vec<String>,

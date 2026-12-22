@@ -3239,6 +3239,7 @@ pub fn run(
         history = seed_history_from_turns(prior);
     }
     sanitize_history(&mut history);
+    let mut observations=history::Observations::default();
     let mut compression=history::Policy::default();
     compression.percent=run_opts.compact_percent;
     let mut messages: Vec<serde_json::Value> = Vec::with_capacity(history.len() + 2);
@@ -3301,6 +3302,8 @@ pub fn run(
             let hint=format!("Only {left} tool rounds remain before the final response. Stop expanding scope. Prioritize restoring temporary changes you made and verifying essential results. Report any unresolved changes.");
             Some(match control {Some(c)=>format!("{c}\n{hint}"),None=>hint})
         }else{control};
+        let saved = observations.reduce(round, &mut messages);
+        if saved > 0 { compression.events.push(format!("精简旧控件表和重复结果 {saved} 字节")); }
         let limit_notice=closing||warn;
         let control = match (engine.task.reminder(),control) {
             (Some(data),Some(hint))=>Some(format!("{data}\n{hint}")),
@@ -3524,6 +3527,7 @@ pub fn run(
                 }
             }else{std::slice::from_ref(outer)};
             let mut summary=String::new();
+            let mut all_ok=true;
             for (sub,call) in calls.iter().enumerate(){
             if cancel.load(Ordering::Relaxed) {
                 final_reason = "cancelled".into();
@@ -5032,6 +5036,7 @@ pub fn run(
                 let session=rt.session.lock().unwrap();
                 let steps=session.steps.get(step_start..).unwrap_or_default();
                 let report=feedback::Report::new(steps,out);
+                engine.task.outcome(&call.name,steps,report.success());
                 if report.success() && matches!(call.name.as_str(),"logs"|"crash"){log_reads[log_index]=call_time;}
                 if report.verified_action||steps.iter().any(|s|matches!(s.kind,StepKind::Act)&&s.status==StepState::Done)
                     && matches!(call.name.as_str(),"device_shell"|"install_apk"|"emu_ctl"|"device_fs"|"collect"){
@@ -5064,6 +5069,7 @@ pub fn run(
             let observe_only=batch && call.name=="gesture" && report.state==feedback::Outcome::Unconfirmed
                 && calls[sub+1..].iter().all(|c|matches!(c.name.as_str(),"wait"|"screen"));
             let succeeded=report.success();
+            all_ok &= succeeded;
             let out=report.render();
             if stop.is_none() {
                 // 相同坐标或编号可能落在不同页面。复用已有验证结果，不额外读屏。
@@ -5107,6 +5113,7 @@ pub fn run(
             }
             if batch&&!succeeded&&!observe_only{break;}
             }
+            if all_ok && !engine.repeating { observations.record(round,messages.len(),outer); }
             messages.push(engine::result(&outer.id,&summary));
         }
         if await_downloads {downloads.collect(rt,&mut messages,&cancel,true);}
