@@ -20,13 +20,14 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::tool::Cap;
+pub(crate) mod install;
 
 const MANIFEST: &str = "manifest.json";
 const OFFICIAL_SEEDED_FILE: &str = ".official_seeded.json";
 
 /// 官方随应用预装的内置插件清单：(id, 展示名, create_template_in 模板类型, 内置版本号)。
 /// 首次启动自动落盘到 plugins/（默认关闭，用户打开开关时再走标准授权），
-/// 并在前端列表中以绿色「官方」标签区分；若已安装旧版本则在启动时无损覆盖模板文件（保留 data/ 与授权）。
+/// 并在前端列表中以绿色「官方」标签区分；已有目录由显式更新维护。
 // 宿主内置的受限公开浏览策略。插件声明不能自行提高限额。
 pub const PUBLIC_BROWSER: &str = "com.qgenie.big-fat-fish";
 pub fn requires_public_scope(id: &str) -> bool { id == PUBLIC_BROWSER }
@@ -49,16 +50,6 @@ pub fn is_official_id(id: &str) -> bool {
     OFFICIAL_PLUGINS.iter().any(|(oid, _, _, _)| *oid == id)
 }
 
-fn parse_semver(v: &str) -> (u32, u32, u32) {
-    let mut it = v.trim().trim_start_matches('v').split('.');
-    let p = |s: Option<&str>| {
-        s.and_then(|x| x.split('-').next())
-            .and_then(|x| x.parse::<u32>().ok())
-            .unwrap_or(0)
-    };
-    (p(it.next()), p(it.next()), p(it.next()))
-}
-
 /// 插件根目录，不存在就建。
 pub fn dir() -> Result<PathBuf, String> {
     let d = crate::paths::plugins();
@@ -72,6 +63,8 @@ fn state_path() -> Option<PathBuf> {
 
 #[derive(Default, Serialize, Deserialize)]
 struct State {
+    #[serde(default)]
+    receipts: BTreeMap<String, install::Receipt>,
     #[serde(default)]
     enabled: Vec<String>,
     /// 插件 id → 安装来源（本地目录或 git 地址）。
@@ -98,65 +91,24 @@ struct State {
     scopes: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
+fn state() -> Result<State,String> {
+    let p = state_path().ok_or("取不到配置目录")?;
+    match std::fs::read(p) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e|format!("插件配置损坏：{e}")),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound => Ok(State::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn load_state() -> HashSet<String> {
-    let Some(p) = state_path() else {
-        return HashSet::new();
-    };
-    let Ok(t) = std::fs::read_to_string(p) else {
-        return HashSet::new();
-    };
-    serde_json::from_str::<State>(&t)
-        .map(|s| s.enabled.into_iter().collect())
-        .unwrap_or_default()
+    let s = state().unwrap_or_default();
+    s.enabled.into_iter().filter(|id| id_ok(id) && install::verify(
+        &crate::paths::plugins().join(id),id,s.receipts.get(id)).is_ok()).collect()
 }
-
-fn load_sources() -> BTreeMap<String, String> {
-    let Some(p) = state_path() else {
-        return BTreeMap::new();
-    };
-    let Ok(t) = std::fs::read_to_string(p) else {
-        return BTreeMap::new();
-    };
-    serde_json::from_str::<State>(&t)
-        .map(|s| s.sources)
-        .unwrap_or_default()
-}
-
-fn load_configs() -> BTreeMap<String, serde_json::Value> {
-    let Some(p) = state_path() else {
-        return BTreeMap::new();
-    };
-    let Ok(t) = std::fs::read_to_string(p) else {
-        return BTreeMap::new();
-    };
-    serde_json::from_str::<State>(&t)
-        .map(|s| s.config)
-        .unwrap_or_default()
-}
-
-fn load_approved() -> BTreeMap<String, Vec<String>> {
-    let Some(p) = state_path() else {
-        return BTreeMap::new();
-    };
-    let Ok(t) = std::fs::read_to_string(p) else {
-        return BTreeMap::new();
-    };
-    serde_json::from_str::<State>(&t)
-        .map(|s| s.approved)
-        .unwrap_or_default()
-}
-
-fn load_scopes() -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
-    let Some(p) = state_path() else {
-        return BTreeMap::new();
-    };
-    let Ok(t) = std::fs::read_to_string(p) else {
-        return BTreeMap::new();
-    };
-    serde_json::from_str::<State>(&t)
-        .map(|s| s.scopes)
-        .unwrap_or_default()
-}
+fn load_sources() -> BTreeMap<String,String> { state().unwrap_or_default().sources }
+fn load_configs() -> BTreeMap<String,serde_json::Value> { state().unwrap_or_default().config }
+fn load_approved() -> BTreeMap<String,Vec<String>> { state().unwrap_or_default().approved }
+fn load_scopes() -> BTreeMap<String,BTreeMap<String,Vec<String>>> { state().unwrap_or_default().scopes }
 
 /// 启用状态跨会话。启动时要按这张表把运行时拉起来，
 /// 否则重启后开关是开的、进程却不在，只有 agent 调工具时才发现。
@@ -200,6 +152,7 @@ pub fn scope_kind_of(cap: &str) -> &'static str {
 
 #[derive(Serialize)]
 pub struct ApprovalPreview {
+    pub upgrade: bool,
     /// 用户看过这一页吗。没看过 = 不能启用；看过但全部拒绝 = 可以启用，但什么都没给。
     pub reviewed: bool,
     /// 声明了但没批准的能力 id。前端据此提示"还有 N 条没授权"。
@@ -360,6 +313,7 @@ pub fn declares_agent(id:&str)->bool {
 }
 
 fn manifest_of(id: &str) -> Result<Manifest, String> {
+    if !id_ok(id) { return Err("插件 ID 无效".into()); }
     let path = dir()?.join(id).join(MANIFEST);
     let text = std::fs::read_to_string(&path).map_err(|e| format!("读不到 {id} 的清单：{e}"))?;
     Manifest::parse(&text).map_err(|e| format!("{id} 的清单有问题：{e}"))
@@ -395,8 +349,10 @@ pub fn granted_caps(id: &str) -> (Vec<String>, BTreeMap<String, Vec<String>>) {
 pub fn approval_preview(id: &str) -> Result<ApprovalPreview, String> {
     let m = manifest_of(id)?;
     let declared = declared_caps(&m);
-    let approvals = load_approved();
-    let reviewed = approvals.contains_key(id);
+    let s = state()?;
+    let upgrade = s.receipts.get(id).is_some_and(|x|x.review);
+    let approvals = s.approved;
+    let reviewed = approvals.contains_key(id) && !upgrade;
     let approved = approvals.get(id).cloned().unwrap_or_default();
     let need = approval_need(&declared, &approved);
     let scopes = load_scopes().remove(id).unwrap_or_default();
@@ -417,7 +373,7 @@ pub fn approval_preview(id: &str) -> Result<ApprovalPreview, String> {
             })
         })
         .collect();
-    Ok(ApprovalPreview { reviewed, need, all })
+    Ok(ApprovalPreview { reviewed, upgrade, need, all })
 }
 
 /// 存一批批准。只收清单里声明过的能力——否则前端一个 bug 就能把
@@ -438,9 +394,9 @@ pub fn approve(
         .filter(|c| caps.contains(c))
         .cloned()
         .collect();
-    let mut approved = load_approved();
-    approved.insert(id.to_string(), chosen);
-    persist_approved(approved)?;
+    let mut s = state()?;
+    s.approved.insert(id.to_string(), chosen);
+    if let Some(x) = s.receipts.get_mut(id) { x.review = false; }
 
     /* 作用域只收"批准了的能力"的，且去掉空串和重复。
        留一个没批准的能力的作用域在这里，下次它被批准时会**静默生效**——
@@ -459,13 +415,13 @@ pub fn approve(
             (cap, v)
         })
         .collect();
-    let mut all = load_scopes();
+    let all = &mut s.scopes;
     if clean.is_empty() {
         all.remove(id);
     } else {
         all.insert(id.to_string(), clean);
     }
-    persist_scopes(all)?;
+    save(&s)?;
     approval_preview(id)
 }
 
@@ -542,52 +498,20 @@ pub fn memory_warning(count: usize, mb: u64) -> Option<String> {
     ))
 }
 
-fn persist_approved(approved: BTreeMap<String, Vec<String>>) -> Result<(), String> {
-    persist_state(&load_state(), &load_sources(), load_configs(), approved, load_scopes())
-}
-
-fn persist_scopes(scopes: BTreeMap<String, BTreeMap<String, Vec<String>>>) -> Result<(), String> {
-    persist_state(&load_state(), &load_sources(), load_configs(), load_approved(), scopes)
-}
-
 /// 某个插件当前的配置值（已填好默认值）。
 pub fn config_of(id: &str) -> serde_json::Map<String, serde_json::Value> {
     let m = load_configs().remove(id).unwrap_or(serde_json::json!({}));
     m.as_object().cloned().unwrap_or_default()
 }
 
-fn save_state(set: &HashSet<String>) -> Result<(), String> {
-    save_state_with(set, &load_sources())
-}
-
-/// 一次写全 plugins.json。四个字段必须一起写：分开写就会出现
-/// "启用状态更新了、授权还是旧的"这种半状态，而它只在下次重启时才暴露。
-fn persist_state(
-    enabled: &HashSet<String>,
-    sources: &BTreeMap<String, String>,
-    config: BTreeMap<String, serde_json::Value>,
-    approved: BTreeMap<String, Vec<String>>,
-    scopes: BTreeMap<String, BTreeMap<String, Vec<String>>>,
-) -> Result<(), String> {
-    let p = state_path().ok_or("取不到配置目录")?;
-    let mut ids: Vec<String> = enabled.iter().cloned().collect();
-    ids.sort();
-    let text = serde_json::to_string_pretty(&State {
-        enabled: ids,
-        sources: sources.clone(),
-        config,
-        approved,
-        scopes,
-    })
-    .map_err(|e| format!("序列化失败: {e}"))?;
-    std::fs::write(p, text).map_err(|e| format!("写入 plugins.json 失败: {e}"))?;
+fn save(s: &State) -> Result<(),String> {
+    let path = state_path().ok_or("取不到配置目录")?;
+    let tmp = path.with_extension("json.next");
+    let bytes = serde_json::to_vec_pretty(s).map_err(|e|e.to_string())?;
+    std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(tmp, path))
+        .map_err(|e|format!("保存插件配置失败：{e}"))?;
     invalidate_tools();
     Ok(())
-}
-
-fn save_state_with(set: &HashSet<String>, sources: &BTreeMap<String, String>) -> Result<(), String> {
-    // 配置和授权原样带回去：改启用状态不能顺手把用户填的参数、点过的批准抹掉
-    persist_state(set, sources, load_configs(), load_approved(), load_scopes())
 }
 
 /* ================= 清单 ================= */
@@ -803,6 +727,12 @@ pub struct AgentDecl{
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(default, rename="minHost")]
+    pub min_host: Option<String>,
+    #[serde(default)]
+    pub api: Option<u32>,
+    #[serde(default)]
+    pub platforms: Vec<String>,
     pub id: String,
     pub name: String,
     pub version: String,
@@ -888,12 +818,8 @@ fn id_ok(id: &str) -> bool {
 /// 版本号只做形状检查（`1` / `1.2` / `1.2.3` 都收），不引 semver 依赖——
 /// 这里的目的不是比对大小，是挡住"写了个人话"导致后面没法排序展示。
 fn version_ok(v: &str) -> bool {
-    !v.is_empty()
-        && v.len() <= 24
-        && v.chars().all(|c| c.is_ascii_digit() || c == '.')
-        && !v.starts_with('.')
-        && !v.ends_with('.')
-        && !v.contains("..")
+    v.len() <= 24 && v.split('.').count() <= 3
+        && v.split('.').all(|s| s.bytes().all(|b|b.is_ascii_digit()) && s.parse::<u32>().is_ok())
 }
 
 /// 入口必须是插件目录内的相对 html。挡绝对路径和 `..` 穿越——
@@ -954,6 +880,7 @@ pub(crate) fn validate(m: &Manifest, dir_name: &str, base: Option<&Path>) -> Vec
     } else if m.name.chars().count() > 40 {
         errs.push(format!("name 太长了（{} 字），界面上放不下，最多 40 字", m.name.chars().count()));
     }
+    if let Err(e) = install::compatible(m) { errs.push(e); }
     if !version_ok(&m.version) {
         errs.push(format!("version「{}」不合法：只允许数字和点，例如 0.1.0", m.version));
     }
@@ -1435,22 +1362,9 @@ pub fn set_config(id: &str, values: &serde_json::Value) -> Result<(), String> {
     for (k, v) in obj.iter() {
         merged.insert(k.clone(), v.clone());
     }
-    let mut cfg = load_configs();
-    cfg.insert(id.to_string(), serde_json::Value::Object(merged));
-    let set = load_state();
-    let mut ids: Vec<String> = set.iter().cloned().collect();
-    ids.sort();
-    let text = serde_json::to_string_pretty(&State {
-        enabled: ids,
-        sources: load_sources(),
-        config: cfg,
-        approved: load_approved(),
-        scopes: load_scopes(),
-    })
-    .map_err(|e| format!("序列化失败: {e}"))?;
-    let path = state_path().ok_or("取不到配置目录")?;
-    std::fs::write(path, text).map_err(|e| format!("写入 plugins.json 失败: {e}"))?;
-    Ok(())
+    let mut s = state()?;
+    s.config.insert(id.into(), serde_json::Value::Object(merged));
+    save(&s)
 }
 
 /// 真正交给插件的那份配置：声明过的每一项都有值（存过就用存的，没存就用默认）。
@@ -1650,7 +1564,7 @@ fn broken(dir_name: &str, path: &Path, why: String) -> PluginInfo {
         description: String::new(),
         dir: path.to_string_lossy().to_string(),
         enabled: false,
-        official: is_official_id(dir_name),
+        official: false,
         error: Some(why),
         capabilities: Vec::new(),
         approved_caps: Vec::new(),
@@ -1691,10 +1605,8 @@ pub fn scan() -> (String, Vec<PluginInfo>) {
         Ok(d) => d,
         Err(e) => return (String::new(), vec![broken("plugins", Path::new("."), e)]),
     };
-    let enabled = load_state();
-    let sources = load_sources();
-    // 每轮扫描只读一次授权表：100 个插件读 100 次 plugins.json 没有意义
-    let approvals = load_approved();
+    let s = state().unwrap_or_default();
+    let (enabled, sources, approvals) = (&s.enabled, &s.sources, &s.approved);
     let mut out: Vec<PluginInfo> = Vec::new();
 
     let Ok(rd) = std::fs::read_dir(&root) else {
@@ -1749,19 +1661,21 @@ pub fn scan() -> (String, Vec<PluginInfo>) {
         }
         let declared: Vec<String> = m.capabilities.iter().map(|c| c.id().to_string()).collect();
         let approved = approvals.get(&m.id).cloned().unwrap_or_default();
+        let official = errs.is_empty() && install::verify(&path,&m.id,s.receipts.get(&m.id))
+            .unwrap_or_else(|e| { errs.push(e); false });
         let mut info = PluginInfo {
             id: m.id.clone(),
             name: if m.name.trim().is_empty() { dir_name.clone() } else { m.name.clone() },
             version: m.version.clone(),
-            author: if is_official_id(&m.id) { "Qgenie".into() } else { m.author.clone() },
+            author: if official { "Qgenie".into() } else { m.author.clone() },
             description: m.description.clone(),
             dir: path.to_string_lossy().to_string(),
             enabled: is_on && errs.is_empty(),
-            official: is_official_id(&m.id),
+            official,
             error: if errs.is_empty() { None } else { Some(errs.join("；")) },
             capabilities: declared.clone(),
             approved_caps: granted_from(&declared, &approved),
-            reviewed: approvals.contains_key(&m.id),
+            reviewed: approvals.contains_key(&m.id) && !s.receipts.get(&m.id).is_some_and(|x|x.review),
             pending_caps: approval_need(&declared, &approved),
             issues: Vec::new(),
             tools: m.tools.iter().map(|t| t.name.clone()).collect(),
@@ -1877,6 +1791,7 @@ pub fn scan() -> (String, Vec<PluginInfo>) {
 /// 改启用状态。清单有错的插件不允许启用——否则界面上会出现
 /// "开关是开的、但插件根本加载不了"这种更难查的状态。
 pub fn set_enabled(id: &str, on: bool) -> Result<bool, String> {
+    if on { install::forget(id); }
     let (_, all) = scan();
     let p = all
         .iter()
@@ -1901,13 +1816,10 @@ pub fn set_enabled(id: &str, on: bool) -> Result<bool, String> {
             }
         }
     }
-    let mut set = load_state();
-    if on {
-        set.insert(id.to_string());
-    } else {
-        set.remove(id);
-    }
-    save_state(&set)?;
+    let mut s = state()?;
+    s.enabled.retain(|x|x!=id);
+    if on { s.enabled.push(id.into()); }
+    save(&s)?;
     if !on { crate::providers::revoke(id); }
     Ok(on)
 }
@@ -1966,73 +1878,6 @@ pub fn data_bytes(id: &str) -> u64 {
 
 const COPY_MAX_FILES: usize = 800;
 const COPY_MAX_BYTES: u64 = 32 * 1024 * 1024;
-
-/// 递归拷贝。跳过的东西是有讲究的：
-/// `.git` / `node_modules` / `target` 是开发产物，拷进来只会让插件包变成几百 MB。
-fn copy_tree(src: &Path, dst: &Path, st: &mut (usize, u64)) -> Result<(), String> {
-    std::fs::create_dir_all(dst).map_err(|e| format!("建目录失败：{e}"))?;
-    let rd = std::fs::read_dir(src).map_err(|e| format!("读目录失败：{e}"))?;
-    for e in rd.flatten() {
-        let p = e.path();
-        let name = e.file_name().to_string_lossy().to_string();
-        if matches!(name.as_str(), ".git" | "node_modules" | "target") {
-            continue;
-        }
-        let md = std::fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
-        // 不跟符号链接：一个指向 C:\ 的链接就能把整块盘拷进来
-        if md.file_type().is_symlink() {
-            continue;
-        }
-        if md.is_dir() {
-            copy_tree(&p, &dst.join(&name), st)?;
-            continue;
-        }
-        st.0 += 1;
-        st.1 += md.len();
-        if st.0 > COPY_MAX_FILES {
-            return Err(format!("文件超过 {COPY_MAX_FILES} 个，插件包不该这么大"));
-        }
-        if st.1 > COPY_MAX_BYTES {
-            return Err(format!("体积超过 {} MB", COPY_MAX_BYTES / 1024 / 1024));
-        }
-        std::fs::copy(&p, dst.join(&name)).map_err(|e| format!("拷贝 {name} 失败：{e}"))?;
-    }
-    Ok(())
-}
-
-/// 从目录安装。
-///
-/// 只拒绝「根本放不下」的情况：清单读不出来、id 非法到没法当目录名、同名已存在。
-/// 其余校验错误照样装进来，在界面上显示成红字——作者的循环必须是
-/// 「装进来 → 看报错 → 改一行 → 重装」，而不是被挡在门外猜哪里错了。
-pub fn install_from(src: &str) -> Result<String, String> {
-    let src_path = Path::new(src.trim());
-    if !src_path.is_dir() {
-        return Err(format!("{} 不是一个目录", src_path.display()));
-    }
-    let text = std::fs::read_to_string(src_path.join(MANIFEST))
-        .map_err(|_| format!("这个目录里没有 {MANIFEST}"))?;
-    let m = Manifest::parse(&text)?;
-    if !id_ok(&m.id) {
-        return Err(format!("id「{}」不合法，没法当目录名", m.id));
-    }
-    let root = dir()?;
-    let dst = root.join(&m.id);
-    if dst.exists() {
-        return Err(format!("已经装了 {}，要重装就先卸载", m.id));
-    }
-    let mut st = (0usize, 0u64);
-    copy_tree(src_path, &dst, &mut st)?;
-    // 数据目录一开始就建好：插件第一次写不用自己 mkdir，
-    // 也避免「能不能写」取决于它是怎么装进来的
-    let _ = std::fs::create_dir_all(data_dir(&m.id)?);
-
-    let mut sources = load_sources();
-    sources.insert(m.id.clone(), src.trim().to_string());
-    save_state_with(&load_state(), &sources)?;
-    invalidate_tools();
-    Ok(m.id)
-}
 
 /// 把插件的数据整个导出到一个目录里。
 ///
@@ -2098,6 +1943,7 @@ pub fn uninstall(id: &str, keep_data: bool) -> Result<(), String> {
     if !id_ok(id) {
         return Err("id 不合法".into());
     }
+    let mut s = state()?;
     let dst = dir()?.join(id);
     if !dst.exists() {
         return Err(format!("没找到 {id}"));
@@ -2109,22 +1955,14 @@ pub fn uninstall(id: &str, keep_data: bool) -> Result<(), String> {
             let _ = std::fs::remove_dir_all(d);
         }
     }
-    let mut set = load_state();
-    set.remove(id);
-    let mut sources = load_sources();
-    sources.remove(id);
-    /* 卸载要把配置和批准一起带走。留着的话，以后装一个同 id 的插件
-       会直接继承上一个插件的授权和参数——用户以为自己从没同意过。
-       这就是设计底线"卸载必须干净"在状态文件里的那一条。 */
-    let mut config = load_configs();
-    config.remove(id);
-    let mut approved = load_approved();
-    approved.remove(id);
-    // 作用域跟着批准一起走：留着的话，同 id 重装会继承上一任的实例白名单
-    let mut scopes = load_scopes();
-    scopes.remove(id);
-    persist_state(&set, &sources, config, approved, scopes)?;
-    invalidate_tools();
+    s.enabled.retain(|x|x!=id);
+    s.sources.remove(id);
+    s.config.remove(id);
+    s.approved.remove(id);
+    s.scopes.remove(id);
+    if !keep_data { s.receipts.remove(id); }
+    save(&s)?;
+    install::forget(id);
     Ok(())
 }
 
@@ -2352,13 +2190,7 @@ const SDK_PKG: &str = include_str!("../../sdk/package.json");
 ///
 /// 建出来的东西都是**能直接跑**的。空脚手架看着干净，但作者第一步就得自己拼
 /// manifest 才能看到任何东西，而那一步恰恰是最容易劝退的。
-fn write_template_files(
-    root: &Path,
-    id: &str,
-    name: &str,
-    kind: &str,
-    allow_overwrite: bool,
-) -> Result<PathBuf, String> {
+fn template(id: &str, name: &str, kind: &str) -> Result<BTreeMap<String,Vec<u8>>, String> {
     let id = id.trim();
     if !id_ok(id) {
         return Err("id 只能用字母、数字、点和短横线，例如 com.you.demo".into());
@@ -2431,57 +2263,37 @@ fn write_template_files(
         other => return Err(format!("没有这种模板：{other}（可用 blank / theme / tasks / pulse / perf-hud / big-fat-fish / adb-terminal / apk-watch）")),
     };
 
-    let d = root.join(id);
-    if !allow_overwrite && d.exists() {
-        return Err(format!("{id} 已经存在了，换个名字或者先删掉它"));
+    let mut out = BTreeMap::new();
+    for (file, body) in std::iter::once((MANIFEST, manifest_tpl)).chain(files) {
+        let text = body.replace("__ID__", id).replace("__NAME__", name).replace("__TOOL__", &tool);
+        out.insert(file.into(), text.into_bytes());
     }
-    std::fs::create_dir_all(&d).map_err(|e| format!("建目录失败: {e}"))?;
-
-    let manifest = manifest_tpl
-        .replace("__ID__", id)
-        .replace("__NAME__", name)
-        .replace("__TOOL__", &tool);
-    std::fs::write(d.join(MANIFEST), manifest).map_err(|e| format!("写清单失败: {e}"))?;
-    for (file, body) in files {
-        let text = body
-            .replace("__ID__", id)
-            .replace("__NAME__", name)
-            .replace("__TOOL__", &tool);
-        let dst = d.join(file);
-        if let Some(p) = dst.parent() {
-            std::fs::create_dir_all(p).map_err(|e| format!("建目录失败: {e}"))?;
-        }
-        std::fs::write(&dst, text).map_err(|e| format!("写 {file} 失败: {e}"))?;
+    for (file, raw) in binaries { out.insert(file.into(), raw.to_vec()); }
+    for (file, text) in [("sdk/index.js", SDK_JS), ("sdk/index.d.ts", SDK_DTS), ("sdk/package.json", SDK_PKG)] {
+        out.insert(file.into(), text.as_bytes().to_vec());
     }
-    for (file, raw) in binaries {
-        let dst = d.join(file);
-        if let Some(p) = dst.parent() {
-            std::fs::create_dir_all(p).map_err(|e| format!("建资源目录失败: {e}"))?;
-        }
-        std::fs::write(&dst, raw).map_err(|e| format!("写资源 {file} 失败: {e}"))?;
-    }
+    Ok(out)
+}
 
-    // SDK 跟着插件走，而不是让人自己 npm i：没有网络的环境里，"先装依赖"就是劝退
-    let sdk = d.join("sdk");
-    std::fs::create_dir_all(&sdk).map_err(|e| format!("建 sdk 目录失败: {e}"))?;
-    std::fs::write(sdk.join("index.js"), SDK_JS).map_err(|e| format!("写 sdk 失败: {e}"))?;
-    std::fs::write(sdk.join("index.d.ts"), SDK_DTS).map_err(|e| format!("写 sdk 类型失败: {e}"))?;
-    std::fs::write(sdk.join("package.json"), SDK_PKG).map_err(|e| format!("写 sdk 清单失败: {e}"))?;
-
+pub fn create_template_in(root: &Path, id: &str, name: &str, kind: &str) -> Result<PathBuf, String> {
+    let files = template(id,name,kind)?;
+    let d = root.join(id.trim());
+    if d.exists() { return Err(format!("{id} 已经存在了，换个名字或者先删掉它")); }
+    install::write(&d,&files)?;
     invalidate_tools();
     Ok(d)
 }
 
-pub fn create_template_in(root: &Path, id: &str, name: &str, kind: &str) -> Result<PathBuf, String> {
-    write_template_files(root, id, name, kind, false)
-}
-
 /// 清单可能在磁盘上被改过，让工具缓存重新扫一遍。
 pub fn refresh() {
+    install::reset_cache();
     invalidate_tools();
 }
 
 pub fn create_template(id: &str, name: &str, kind: &str) -> Result<String, String> {
+    if id.trim().starts_with("com.qgenie.") || state()?.receipts.contains_key(id.trim()) {
+        return Err("该插件 ID 已保留".into());
+    }
     let d = create_template_in(&dir()?, id, name, kind)?;
     Ok(d.to_string_lossy().to_string())
 }
@@ -2503,21 +2315,11 @@ pub fn ensure_official_seeded_in(root: &Path) -> Result<usize, String> {
 
     let mut added = 0usize;
     let mut dirty = false;
-    for &(id, name, kind, bundled_ver) in OFFICIAL_PLUGINS {
+    for &(id, name, kind, _) in OFFICIAL_PLUGINS {
         let dst = root.join(id);
         if dst.exists() {
             if seeded.insert(id.to_string()) {
                 dirty = true;
-            }
-            // 若已安装的官方插件低于随包内置版本，则原地升级模板文件（保留 data/、启用与授权状态）
-            let cur_ver = std::fs::read_to_string(dst.join(MANIFEST))
-                .ok()
-                .and_then(|t| Manifest::parse(&t).ok())
-                .map(|m| m.version)
-                .unwrap_or_default();
-            if !cur_ver.is_empty() && parse_semver(&cur_ver) < parse_semver(bundled_ver) {
-                let _ = write_template_files(root, id, name, kind, true);
-                added += 1;
             }
             continue;
         }
@@ -3264,7 +3066,7 @@ mod manifest_v2_tests {
 
 #[cfg(test)]
 mod package_tests {
-    use super::copy_tree;
+    use super::install;
     use std::fs;
     use std::path::PathBuf;
 
@@ -3289,15 +3091,15 @@ mod package_tests {
             fs::write(src.join(skip).join("junk.txt"), "junk").unwrap();
         }
         let dst = tmp("dst");
-        let mut st = (0usize, 0u64);
-        copy_tree(&src, &dst, &mut st).unwrap();
+        let files = install::read(&src,true).unwrap();
+        install::write(&dst,&files).unwrap();
 
         assert!(dst.join("manifest.json").is_file());
         assert!(dst.join("ui").join("index.html").is_file());
         for skip in ["node_modules", "target", ".git"] {
             assert!(!dst.join(skip).exists(), "{skip} 不该被拷进来");
         }
-        assert_eq!(st.0, 2, "只该数到两个真文件");
+        assert_eq!(files.len(), 2, "只该数到两个真文件");
     }
 
     /// 上限不是"安全"而是"别让用户随手把一个几万文件的仓库装成插件"：
@@ -3308,9 +3110,7 @@ mod package_tests {
         for i in 0..(super::COPY_MAX_FILES + 5) {
             fs::write(src.join(format!("f{i}.txt")), "x").unwrap();
         }
-        let dst = tmp("many-dst");
-        let mut st = (0usize, 0u64);
-        let e = copy_tree(&src, &dst, &mut st).expect_err("应当拒绝");
+        let e = install::read(&src,true).expect_err("应当拒绝");
         assert!(e.contains("文件超过"), "{e}");
     }
 }
@@ -3718,8 +3518,8 @@ mod example_tests {
         std::fs::write(dir.join("data/user.json"), "kept").unwrap();
         std::fs::write(dir.join("index.mjs"), "old").unwrap();
         ensure_official_seeded_in(&root).unwrap();
-        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), bundled);
-        assert_eq!(std::fs::read_to_string(dir.join("index.mjs")).unwrap(), EX_FISH_INDEX);
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), bundled.replace("1.1.0","1.0.3"));
+        assert_eq!(std::fs::read_to_string(dir.join("index.mjs")).unwrap(), "old");
         assert_eq!(std::fs::read_to_string(dir.join("data/user.json")).unwrap(), "kept");
         for png in ["assets/fish_front.png", "assets/fish_sleep.png", "assets/fish_side.png", "assets/fish_back.png"] {
             assert!(dir.join(png).is_file(), "缺少立绘资源 {png}");

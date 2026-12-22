@@ -2703,6 +2703,12 @@ pub fn start(
     }
 }
 
+pub(crate) fn check_started(id: &str) -> Result<(),String> {
+    let sc = REG.lock().unwrap().get(id).cloned().ok_or("插件未启动")?;
+    wait_ready_once(id, &sc);
+    if sc.alive() { Ok(()) } else { Err("新版插件启动时退出".into()) }
+}
+
 const MAX_RESTARTS: u32 = 3;
 
 /// 崩溃次数按插件记在全局表里。
@@ -2735,25 +2741,29 @@ fn register(id: &str, sc: Arc<Sidecar>) {
     // 账本先记，再入表：中途失败时至少能看出它走到哪一步
     ledger_add(id, "runtime");
     if let Ok(mut m) = REG.lock() {
-        m.insert(id.to_string(), sc);
+        m.insert(id.to_string(), sc.clone());
     }
-    spawn_monitor(id.to_string());
+    spawn_monitor(id.to_string(), Arc::downgrade(&sc));
 }
 
 /// 看住一个插件进程。崩了就按退避重启，连续崩几次就放弃并把原因写清楚。
 ///
 /// 不做"无限重启"：一个启动就抛异常的插件会以每秒一次的频率把所有核吃满，
 /// 而用户只会看到风扇突然响起来。停下来并说清原因，比反复试更接近帮忙。
-fn spawn_monitor(id: String) {
+fn spawn_monitor(id: String, owner: std::sync::Weak<Sidecar>) {
     std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(400));
             let Some(sc) = REG.lock().ok().and_then(|m| m.get(&id).cloned()) else {
                 return; // 已经被 stop 掉了
             };
+            if !owner.ptr_eq(&Arc::downgrade(&sc)) { return; }
             let Some(code) = sc.try_exit() else {
                 continue; // 还活着
             };
-            if sc.stopping.load(Ordering::Relaxed) {
+            // 切换版本或撤销授权时，旧进程不能重启或移除同名的新进程。
+            let Ok(guard) = crate::plugin::install::lock() else { continue; };
+            let current = || REG.lock().is_ok_and(|m|m.get(&id).is_some_and(|v|Arc::ptr_eq(v,&sc)));
+            if !current() || sc.stopping.load(Ordering::Relaxed) {
                 return;
             }
             stop_fs_watches_for(&id);
@@ -2793,10 +2803,11 @@ fn spawn_monitor(id: String) {
 
             let backoff = Duration::from_secs(crashes as u64);
             eprintln!("[plugin {id}] {why}，{} 秒后第 {crashes} 次重启", backoff.as_secs());
-            if let Ok(mut m) = REG.lock() {
-                m.remove(&id);
-            }
+            drop(guard);
             std::thread::sleep(backoff);
+            let _guard = crate::plugin::install::wait_lock();
+            if !current() { return; }
+            if let Ok(mut m) = REG.lock() { m.remove(&id); }
 
             let spec = sc.spec.clone();
             match Sidecar::spawn_gated(&spec.dir, &spec.entry, &id, &spec.caps, spec.scopes.clone(), spec.config.clone())

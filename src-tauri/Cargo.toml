@@ -31,6 +31,7 @@ sha2 = "0.11"
 tauri-build = { optional = true, version = "2", features = [] }
 
 [dependencies]
+ring = "0.17"
 getrandom = "0.3"
 url = "2"
 dom_query = "0.28"

@@ -14936,7 +14936,7 @@ async function openApproval(id, thenEnable, onDone) {
   /* 第一次打开默认全选：用户点启用本来就是想让它工作，逐条取消比逐条勾选省事。
      已经看过的那次按上次的选择回填——默认值不能盖掉用户做过的决定。 */
   const checked = new Set(
-    pre.reviewed ? pre.all.filter((c) => c.granted).map((c) => c.id)
+    (pre.reviewed || pre.upgrade) ? pre.all.filter((c) => c.granted).map((c) => c.id)
                  : pre.all.map((c) => c.id)
   );
   /* 作用域初值来自 preview：已经批准过的那次回填用户上次的选择。
@@ -14951,7 +14951,7 @@ async function openApproval(id, thenEnable, onDone) {
     onDone: typeof onDone === 'function' ? onDone : null,
   };
   $('apprTitle').textContent = '「' + name + '」能做什么';
-  $('apprSub').textContent = id + (pre.reviewed ? ' · 可以随时改' : ' · 首次启用，请逐条确认');
+  $('apprSub').textContent = id + (pre.upgrade ? ' · 版本更新，请确认新增权限' : pre.reviewed ? ' · 可以随时改' : ' · 首次启用，请逐条确认');
   renderApproval();
   $('apprMask').classList.add('show');
   $('apprWin').classList.add('show');
@@ -16033,9 +16033,23 @@ $('btnPlugInstall').addEventListener('click', () => withPicker($('btnPlugInstall
   try {
     const src = await invoke('pick_folder', {purpose:'install'});
     if (!src) return;
-    const id = await invoke('plugin_install', { src });
-    $('footInfo').textContent = '已安装 ' + id;
+    const { preview: p, token } = await invoke('plugin_install', { src });
+    const signed = p.origin.startsWith('github:');
+    const source = signed ? '仓库 ID 与发布者公钥指纹\n' + p.origin.slice(7).replace(':', '\n') : '本地目录 · 未签名\n' + p.origin;
+    const action = p.old ? '更新' : '安装';
+    const version = p.old ? p.old + ' → ' + p.version : p.version;
+    const permissions = p.added.length ? '\n\n' + (p.old ? '新增权限' : '申请权限') + '  ' + p.added.join('、') : '';
+    if (!confirm(action + ' ' + p.id + '  ' + version + '？\n\n' + source + permissions +
+      (p.review ? '\n更新后暂停，确认权限后可启用。' : '\n\n请仅安装信任的插件。'))) return;
+    const { id } = await invoke('plugin_install', { src, confirm: token });
     await loadPlugins();
+    if (p.old) {
+      refreshMountedSurfaces(id);
+      const item = PLUG_DATA?.items?.find(x => x.id === id);
+      if (plugWinId === id && item?.enabled) reloadPlugFrame(item);
+    }
+    $('footInfo').textContent = '已' + action + ' ' + id;
+    if (p.review) await openApproval(id, p.enabled);
   } catch (e) {
     setFootStatus('安装失败：' + (e?.message || e), 4500);
   }

@@ -18,6 +18,8 @@
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import assert from 'node:assert/strict';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -139,6 +141,75 @@ class Cdp {
     }
     return msg.result && msg.result.result ? msg.result.result.value : undefined;
   }
+}
+
+// 独立密钥 + 真实目录、进程与持久化配置，验证跨版本的整个交付路径。
+async function upgrade(cdp) {
+  const id='com.example.signed', src=path.join(TMP,'source');
+  const inv=(name,args={id})=>cdp.eval('window.__TAURI_INTERNALS__.invoke('+JSON.stringify(name)+','+JSON.stringify(args)+')');
+  const install=async()=>{const {token}=await inv('plugin_install',{src});return inv('plugin_install',{src,confirm:token});};
+  const {privateKey}=generateKeyPairSync('ed25519');
+  const dir=path.join(TMP,'plugins',id);
+  await inv('plugin_create_template',{id:'com.example.original',name:'测试',kind:'tasks'});
+  fs.cpSync(path.join(TMP,'plugins','com.example.original'),src,{recursive:true});
+  await inv('plugin_uninstall',{id:'com.example.original',keepData:false});
+  const manifest=JSON.parse(fs.readFileSync(path.join(src,'manifest.json')));
+  const entry=fs.readFileSync(path.join(src,'index.mjs'));
+  function pack(version,key=privateKey,repository=42,body=entry) {
+    fs.writeFileSync(path.join(src,'manifest.json'),JSON.stringify({...manifest,id,version}));
+    fs.writeFileSync(path.join(src,'index.mjs'),body);
+    const h=createHash('sha256');
+    for(const f of fs.readdirSync(src,{recursive:true}).map(f=>f.replaceAll('\\','/')).sort()){
+      if(f==='qgenie.sig'||!fs.statSync(path.join(src,f)).isFile())continue;
+      h.update(f).update(Buffer.from([0])).update(createHash('sha256').update(fs.readFileSync(path.join(src,f))).digest());
+    }
+    const msg='qgenie-plugin-v1\n'+repository+'\n'+h.digest('hex');
+    const pub=key.export({format:'jwk'}).x;
+    fs.writeFileSync(path.join(src,'qgenie.sig'),JSON.stringify({repository,key:Buffer.from(pub,'base64url').toString('base64'),signature:sign(null,Buffer.from(msg),key).toString('base64')}));
+  }
+  const row=async()=>(await inv('plugins_list')).items.find(v=>v.id===id);
+  pack('1');
+  const stale=await inv('plugin_install',{src});
+  pack('1.1');
+  await assert.rejects(inv('plugin_install',{src,confirm:stale.token}));
+  await install();
+  await inv('plugin_set_enabled',{id,enabled:true});
+  await inv('plugin_rt_call',{id,method:'ui.add',params:{text:'keep'}});
+  pack('2',generateKeyPairSync('ed25519').privateKey);
+  await assert.rejects(install());
+  pack('2',privateKey,43);
+  await assert.rejects(install());
+  pack('2');
+  fs.appendFileSync(path.join(src,'ui.html'),'tampered');
+  await assert.rejects(install());
+  pack('2',privateKey,42,'process.exit(1)');
+  await assert.rejects(install());
+  assert.equal((await row()).version,'1.1');
+  assert((await inv('plugin_rt_call',{id,method:'ui.list'})).some(item=>item.text==='keep'));
+  pack('2');
+  await install();
+  assert((await row()).enabled);
+  pack('1');
+  await assert.rejects(install());
+  manifest.capabilities=['device.read'];
+  pack('3');
+  await install();
+  assert(!(await row()).enabled);
+  await assert.rejects(inv('plugin_set_enabled',{id,enabled:true}));
+  assert((await inv('plugin_approval_preview')).upgrade);
+  await inv('plugin_approve',{id,caps:['device.read'],scopes:{'device.read':['demo']}});
+  await inv('plugin_set_enabled',{id,enabled:true});
+  manifest.capabilities.push('fs.write');
+  pack('4');
+  await install();
+  const pre=await inv('plugin_approval_preview');
+  assert.deepEqual(pre.need,['fs.write']);
+  assert.deepEqual(pre.all[0].scope,['demo']);
+  fs.appendFileSync(path.join(dir,'ui.html'),'local');
+  pack('5');
+  await assert.rejects(install());
+  await inv('plugin_uninstall',{id,keepData:false});
+  console.log('PASS 签名、来源绑定、启动回滚、数据保留、权限增量与本地修改保护');
 }
 
 /// 一轮完整生命周期。所有断言在页面里做，失败时把步骤名带回来。
@@ -275,6 +346,7 @@ async function cycle(cdp, i) {
       const response=await fetch(base+'/api/'+prefix+'/app_ready',{method:'POST',headers:auth,body:'{}'});
       if((await response.json()).ok!==false)throw Error('外部请求进入了桌面 RPC');
     }
+    await upgrade(cdp);
     for (let i = 0; i < RUNS; i++) {
       const t0 = Date.now();
       const watchdog = setTimeout(()=>{console.error("WebView 未返回测试结果",logFile);cleanup(1);},45000);

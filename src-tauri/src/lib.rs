@@ -4266,6 +4266,7 @@ fn plugins_list() -> serde_json::Value {
 
 #[cfg_attr(feature="desktop", tauri::command)]
 fn plugin_set_enabled(id: String, enabled: bool) -> Result<bool, String> {
+    let _guard = plugin::install::lock()?;
     let on = crate::plugin::set_enabled(&id, enabled)?;
     /* 启停运行时跟着开关走。启动失败不把「启用」判成失败——
        清单是好的，可能只是这台机器没装 Node，那是环境问题不是配置问题。
@@ -4296,6 +4297,7 @@ fn plugin_approve(
     caps: Vec<String>,
     scopes: Option<std::collections::BTreeMap<String, Vec<String>>>,
 ) -> Result<crate::plugin::ApprovalPreview, String> {
+    let _guard = plugin::install::lock()?;
     let pre = crate::plugin::approve(&id, &caps, scopes.unwrap_or_default())?;
     crate::plugin_agent::ARBITER.clear_debug(Some(&id));
     let (_, items) = crate::plugin::scan();
@@ -4368,18 +4370,16 @@ fn plugin_note_call(
 
 /// 按插件当前的清单和配置把运行时拉起来。没有运行时、或清单有问题，就什么都不做。
 fn start_runtime_for(id: &str) {
+    if let Err(e) = launch_plugin(id, false) { eprintln!("[plugin {id}] {e}"); }
+}
+
+fn launch_plugin(id: &str, check: bool) -> Result<(),String> {
     let (_, items) = crate::plugin::scan();
-    let Some(p) = items.iter().find(|p| p.id == id) else {
-        return;
-    };
-    /* 禁用状态不启进程。这条以前漏了：plugin_reload 对禁用的插件也会拉运行时，
-       用户看到的是"开关关着，任务管理器里却有 node"。 */
+    let p = items.iter().find(|p| p.id == id).ok_or("找不到插件")?;
     if !p.enabled {
-        return;
+        return if check { Err(p.error.clone().unwrap_or_else(||"插件未启用".into())) } else { Ok(()) };
     }
-    if !p.has_runtime || p.runtime_entry.is_empty() {
-        return;
-    }
+    if !p.has_runtime || p.runtime_entry.is_empty() { return Ok(()); }
     let dir = std::path::PathBuf::from(&p.dir);
     // 用"该有的值"而不是"存过的值"：没填过的项也要带着默认值进去
     let cfg = serde_json::Value::Object(crate::plugin::config_effective(id));
@@ -4388,9 +4388,9 @@ fn start_runtime_for(id: &str) {
        没批准的能力不进 Grants，调用会在 RPC 边界被拒，插件照常运行。 */
     let (granted, scopes) = crate::plugin::granted_caps(id);
     let scopes = scopes.into_iter().collect();
-    if let Err(e) = crate::runtime::start(&id, &dir, &p.runtime_entry, &granted, scopes, cfg) {
-        eprintln!("[plugin {id}] 运行时没起来：{e}");
-    }
+    crate::runtime::start(id, &dir, &p.runtime_entry, &granted, scopes, cfg)?;
+    if check { crate::runtime::check_started(id)?; }
+    Ok(())
 }
 
 /// 插件界面调自己的运行时。走同一个能力闸门——界面不能绕过声明，
@@ -4418,6 +4418,7 @@ async fn plugin_rt_call(
 /// 加了新工具却还按旧表跑，是"我明明写了怎么模型不用"的常见原因。
 #[cfg_attr(feature="desktop", tauri::command)]
 fn plugin_reload(id: String) -> Result<(), String> {
+    let _guard = plugin::install::lock()?;
     crate::plugin::refresh();
     crate::runtime::stop(&id);
     start_runtime_for(&id);
@@ -4433,6 +4434,7 @@ fn plugin_config(id: String) -> Result<serde_json::Value, String> {
 /// 不重启的话插件手里还是旧值，"改了没反应"比报错更难查。
 #[cfg_attr(feature="desktop", tauri::command)]
 fn plugin_config_set(id: String, values: serde_json::Value) -> Result<(), String> {
+    let _guard = plugin::install::lock()?;
     crate::plugin::set_config(&id, &values)?;
     if crate::runtime::running().contains(&id) {
         crate::runtime::stop(&id);
@@ -4443,13 +4445,16 @@ fn plugin_config_set(id: String, values: serde_json::Value) -> Result<(), String
 
 /// 从目录安装插件。返回装进来的 id。
 #[cfg_attr(feature="desktop", tauri::command)]
-fn plugin_install(src: String) -> Result<String, String> {
-    crate::plugin::install_from(&src)
+async fn plugin_install(state: State<'_, AppState>, src: String, confirm: Option<String>) -> Result<serde_json::Value, String> {
+    let busy = state.agent.lock().unwrap().values().any(|rt|rt.is_running());
+    crate::bridge::async_runtime::spawn_blocking(move || plugin::install::apply(src,confirm,busy))
+        .await.map_err(|e|e.to_string())?
 }
 
 /// 卸载。`keep_data` 为真时只删代码，数据目录留着，重装同 id 就接上。
 #[cfg_attr(feature="desktop", tauri::command)]
 fn plugin_uninstall(id: String, keep_data: bool) -> Result<(), String> {
+    let _guard = plugin::install::lock()?;
     // 进程先停下来再删目录：Windows 上删一个正在被 node 读着的目录会失败
     crate::runtime::stop(&id);
     // 调用记录跟着插件走：留着的话，重装同 id 会看到上一任的历史
@@ -4485,6 +4490,7 @@ fn plugin_clear_data(id: String) -> Result<u64, String> {
 /// 生成一份模板插件。用户点按钮才写，不做任何自动创建。
 #[cfg_attr(feature="desktop", tauri::command)]
 fn plugin_create_template(id: String, name: String, kind: Option<String>) -> Result<String, String> {
+    let _guard = plugin::install::lock()?;
     crate::plugin::create_template(&id, &name, kind.as_deref().unwrap_or("blank"))
 }
 
@@ -7109,7 +7115,7 @@ pub(crate) fn dispatch_web_rpc(
             )?;
             Ok(serde_json::Value::Null)
         }
-        "plugin_install" => to_val(plugin_install(arg_req(&args, "src", "")?)?),
+        "plugin_install" => Err("目录导入仅限本地桌面".into()),
         "plugin_uninstall" => {
             plugin_uninstall(
                 arg_req(&args, "id", "")?,
@@ -9134,7 +9140,7 @@ __PL_BAT__
         assert_eq!(dock.anchor, "bottom");
         assert_eq!(dock.auto_mount, Some(false));
         assert!(term.join("sdk/index.js").is_file());
-        // 模拟旧版 0.3.1 性能悬浮窗在磁盘上：启动应无损原地升级到内置新版并保留 data/
+        // 模拟本地修改版本，启动不得覆盖代码或数据
         let perf_dir = tmp.join("com.qgenie.perf-hud");
         let old_mf = std::fs::read_to_string(perf_dir.join("manifest.json"))
             .unwrap()
@@ -9143,11 +9149,11 @@ __PL_BAT__
         std::fs::create_dir_all(perf_dir.join("data")).unwrap();
         std::fs::write(perf_dir.join("data").join("keep.txt"), "ok").unwrap();
         assert_eq!(
-            crate::plugin::ensure_official_seeded_in(&tmp).expect("旧版官方插件应自动升级"),
-            1
+            crate::plugin::ensure_official_seeded_in(&tmp).expect("已有目录应受保护"),
+            0
         );
         let upgraded_mf = std::fs::read_to_string(perf_dir.join("manifest.json")).unwrap();
-        assert!(upgraded_mf.contains("\"0.3.2\""), "升级后版本号应为 0.3.2");
+        assert!(upgraded_mf.contains("\"0.3.1\""), "保留本地版本");
         assert!(perf_dir.join("data").join("keep.txt").exists(), "升级不应删除用户 data/");
 
         // 模拟用户卸载其中一个官方插件：再次启动不应强行复活

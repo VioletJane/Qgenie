@@ -9,13 +9,18 @@ const assert=require('node:assert/strict');
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(()=>{
+      window.confirm=msg=>msg.includes('本地目录') && msg.includes('D:/mock');
       window.pickerRequests=[];
       window.installed=[];
       window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
         if(['pick_folder','pick_file','import_avd_image'].includes(cmd)){
           return new Promise((resolve,reject)=>pickerRequests.push({cmd,args,resolve,reject}));
         }
-        if(cmd==='plugin_install'){installed.push(args.src);return 'mock';}
+        if(cmd==='plugin_install'){
+          if(!args.confirm)return {preview:{id:'mock',origin:args.src,version:'1.0',added:[]},token:'checked'};
+          if(args.confirm!=='checked')throw Error('未确认来源');
+          installed.push(args.src);return {id:'mock'};
+        }
         return [];
       }};
     });
