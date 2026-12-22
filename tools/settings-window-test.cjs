@@ -32,6 +32,11 @@ const assert = require('node:assert/strict');
     });
     await p.goto(pathToFileURL('src/index.html').href);
     await p.click('#btnRoleUser');
+    const reset = await p.evaluate(() => {
+      $('scReset').click();
+      return [$('scFps').value, Number($('scBr').value), $('scTouch').classList.contains('on'), $('scNoAnim').classList.contains('on')];
+    });
+    assert.deepEqual(reset,['60',4,true,true]);
     await p.waitForTimeout(350);
     await p.click('#btnSideSettings');
     const settings = p.locator('#setWin.show');

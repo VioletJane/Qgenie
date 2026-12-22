@@ -94,7 +94,7 @@ pub struct FirstBootOpts {
 impl Default for FirstBootOpts {
     fn default() -> Self {
         Self {
-            slim_google: false,
+            slim_google: true,
             airplane_mode: false,
             language: def_keep(),
             timezone: def_keep(),
@@ -994,6 +994,10 @@ mod tests {
     fn 首次启动系统设置持久化归一化与单实例精简覆写() {
         let root = tmp_dir("fbopts");
         let cfg = root.join("first_boot.json");
+        assert!(load_first_boot_from(&cfg).slim_google);
+        let disabled = FirstBootOpts { slim_google: false, ..Default::default() };
+        save_first_boot_to(&cfg, &disabled).unwrap();
+        assert!(!load_first_boot_from(&cfg).slim_google);
         let raw = FirstBootOpts {
             slim_google: true,
             airplane_mode: true,

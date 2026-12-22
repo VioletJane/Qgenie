@@ -47,6 +47,10 @@ try {
   const login=await fetch(url+'/api/auth/login',{method:'POST',body:JSON.stringify({token})});
   assert.equal(login.status,200);
   const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
+  const screen=(await (await rpc('stream_opts_get',headers)).json()).data;
+  assert.deepEqual([screen.max_size,screen.max_fps,screen.bitrate,screen.show_touches,screen.no_anim],
+    [1080,60,4000000,true,true]);
+  assert.equal((await (await rpc('first_boot_opts_get',headers)).json()).data.slim_google,true);
   for(const cmd of ['software_check','software_update']){
     assert.equal((await rpc(cmd,headers)).status,403);
     assert.equal((await rpc(cmd,{...headers,'X-Qgenie-Update':'1','Sec-Fetch-Site':'cross-site'})).status,403);

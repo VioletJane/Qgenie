@@ -84,7 +84,7 @@ fn def_max_size() -> u32 {
     1080
 }
 fn def_bitrate() -> u32 {
-    8_000_000
+    4_000_000
 }
 fn def_true() -> bool {
     true
@@ -92,8 +92,8 @@ fn def_true() -> bool {
 
 /// 画面参数（可用环境变量给初值，便于在同一个二进制上做对照实验）：
 ///   QGENIE_MAX_SIZE      长边上限，默认 1080
-///   QGENIE_BITRATE       视频码率，默认 8 Mbps
-///   QGENIE_MAX_FPS       编码帧率上限，0=不限（默认）
+///   QGENIE_BITRATE       视频码率，默认 4 Mbps
+///   QGENIE_MAX_FPS       编码帧率上限，默认 60，0=不限
 ///   QGENIE_H264_PROFILE  H.264 档次：auto / baseline / main / high
 ///
 /// 这三个值以前每次启动都从环境变量现读，等于编译期常量。现在做成运行时可改的，
@@ -237,17 +237,17 @@ fn opts_cell() -> &'static std::sync::Mutex<VideoOpts> {
     OPTS.get_or_init(|| {
         // 先读上次保存的，没有才用环境变量/默认值
         let saved = load_saved().unwrap_or(VideoOpts {
-            max_size: env_u32("QGENIE_MAX_SIZE", 1080),
+            max_size: env_u32("QGENIE_MAX_SIZE", def_max_size()),
             max_fps: std::env::var("QGENIE_MAX_FPS")
                 .ok()
                 .and_then(|v| v.trim().parse::<u32>().ok())
-                .unwrap_or(0),
-            bitrate: env_u32("QGENIE_BITRATE", 8_000_000),
+                .unwrap_or(60),
+            bitrate: env_u32("QGENIE_BITRATE", def_bitrate()),
             readonly: false,
-            show_touches: false,
+            show_touches: true,
             audio: false,
             uhid: false,
-            no_anim: false,
+            no_anim: true,
             low_latency: false,
             h264_profile: std::env::var("QGENIE_H264_PROFILE")
                 .ok()

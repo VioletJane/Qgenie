@@ -5723,15 +5723,15 @@ async function closeStream() {
 
 /* 和「改配置」同一个弹窗体系（.modal-win + makeDraggable），所以没有系统标题栏。
    参数存在后端（stream.json），这里只负责编辑与展示。 */
-let scSetCur = {
+const SCREEN_DEFAULTS = {
   max_size: 1080,
-  max_fps: 0,
-  bitrate: 8000000,
+  max_fps: 60,
+  bitrate: 4000000,
   readonly: false,
-  show_touches: false,
+  show_touches: true,
   audio: false,
   uhid: false,
-  no_anim: false,
+  no_anim: true,
   low_latency: false,
   h264_profile: 'auto',
   stay_awake: true,
@@ -5739,6 +5739,7 @@ let scSetCur = {
   power_off_on_close: false,
   auto: false,
 };
+let scSetCur = { ...SCREEN_DEFAULTS };
 let scSetLoaded = false;
 function h264ProfileLabel(v) {
   if (v === 'baseline') return 'Baseline';
@@ -5996,22 +5997,7 @@ function scSetSpark(hist) {
   }
 
   $('scReset').addEventListener('click', function () {
-    scSetCur = {
-      max_size: 1080,
-      max_fps: 0,
-      bitrate: 8000000,
-      readonly: false,
-      show_touches: false,
-      audio: false,
-      uhid: false,
-      no_anim: false,
-      low_latency: false,
-      h264_profile: 'auto',
-      stay_awake: true,
-      turn_screen_off: false,
-      power_off_on_close: false,
-      auto: false,
-    };
+    scSetCur = { ...SCREEN_DEFAULTS };
     scSetSync();
   });
 
@@ -17479,30 +17465,19 @@ $('btnRedetect').addEventListener('click', async () => {
 });
 
 /* ================= 首次启动系统设置（精简 Google / 飞行模式 / 语言 / 时区 / 常亮无锁屏） ================= */
-let firstBootOpts = {
-  slim_google: false,
+const FIRST_BOOT_DEFAULTS = {
+  slim_google: true,
   airplane_mode: false,
   language: 'keep',
   timezone: 'keep',
   stay_awake: false,
 };
-let cfgFbDraft = {
-  slim_google: false,
-  airplane_mode: false,
-  language: 'keep',
-  timezone: 'keep',
-  stay_awake: false,
-};
+let firstBootOpts = { ...FIRST_BOOT_DEFAULTS };
+let cfgFbDraft = { ...FIRST_BOOT_DEFAULTS };
 let cfgFbTouched = false;
 
 function syncCfgFirstBootUI(opts) {
-  const o = Object.assign({
-    slim_google: false,
-    airplane_mode: false,
-    language: 'keep',
-    timezone: 'keep',
-    stay_awake: false,
-  }, opts || {});
+  const o = { ...FIRST_BOOT_DEFAULTS, ...opts };
   cfgFbDraft = o;
   setSwitch('swCfgSlimGoogle', !!o.slim_google);
   setSwitch('swCfgFbAirplane', !!o.airplane_mode);
@@ -17512,13 +17487,7 @@ function syncCfgFirstBootUI(opts) {
 }
 
 function paintFirstBootOpts(opts) {
-  const o = Object.assign({
-    slim_google: false,
-    airplane_mode: false,
-    language: 'keep',
-    timezone: 'keep',
-    stay_awake: false,
-  }, opts || {});
+  const o = { ...FIRST_BOOT_DEFAULTS, ...opts };
   firstBootOpts = o;
   setSwitch('swFbSlimGoogle', !!o.slim_google);
   setSwitch('swFbAirplane', !!o.airplane_mode);
