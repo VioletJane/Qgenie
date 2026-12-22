@@ -23,12 +23,16 @@ fn version(s: &str) -> Result<[u32;3],String> {
 }
 
 pub(super) fn compatible(m: &Manifest) -> Result<(),String> {
-    if m.api.is_some_and(|api|api != 2) { return Err("当前宿主只支持插件 API 2".into()); }
-    if let Some(min) = &m.min_host {
+    supports(m.api,m.min_host.as_deref(),&m.platforms)
+}
+
+pub(super) fn supports(api:Option<u32>,min_host:Option<&str>,platforms:&[String])->Result<(),String>{
+    if api.is_some_and(|api|api != 2) { return Err("当前宿主只支持插件 API 2".into()); }
+    if let Some(min) = min_host {
         if version(min)? > version(env!("CARGO_PKG_VERSION"))? { return Err(format!("需要 Qgenie {min} 或更高版本")); }
     }
-    if !m.platforms.is_empty() && !m.platforms.iter().any(|p|p==std::env::consts::OS) {
-        return Err(format!("仅支持 {}",m.platforms.join("、")));
+    if !platforms.is_empty() && !platforms.iter().any(|p|p==std::env::consts::OS) {
+        return Err(format!("仅支持 {}",platforms.join("、")));
     }
     Ok(())
 }
@@ -228,13 +232,21 @@ fn swap(root:&Path, id:&str, stage:&Path, commit:impl FnOnce()->Result<(),String
 }
 
 pub(crate) fn apply(src:String, confirm:Option<String>, busy:bool) -> Result<Value,String> {
-    let _guard = lock()?;
-    let root = dir()?;
     metadata(Path::new(&src))?;
     let src = Path::new(&src).canonicalize().map_err(|e|e.to_string())?;
-    let files = read(&src,true)?;
+    install(&read(&src,true)?,&src,None,confirm,busy)
+}
+
+pub(super) fn install(files:&BTreeMap<String,Vec<u8>>,src:&Path,repository:Option<u64>,confirm:Option<String>,busy:bool) -> Result<Value,String> {
+    let _guard = lock()?;
+    let root = dir()?;
     let mut next = state()?;
-    let preview = plan(&mut next,&root,&src,&files)?;
+    let preview = plan(&mut next,&root,src,files)?;
+    if let Some(repo) = repository {
+        if !preview["origin"].as_str().unwrap_or_default().starts_with(&format!("github:{repo}:")) {
+            return Err("发布包缺少签名或仓库编号不符".into());
+        }
+    }
     let id = preview["id"].as_str().unwrap();
     let token = sha(preview.to_string().as_bytes());
     let Some(confirm) = confirm else { return Ok(json!({"preview":preview,"token":token})); };
@@ -247,11 +259,11 @@ pub(crate) fn apply(src:String, confirm:Option<String>, busy:bool) -> Result<Val
     let stage = root.join(format!(".install-{id}"));
     fs::create_dir(&stage).map_err(|e|format!("无法创建暂存目录：{e}"))?;
     let result = (|| {
-        write(&stage,&files)?;
+        write(&stage,files)?;
         let m = Manifest::parse(std::str::from_utf8(&files[MANIFEST]).map_err(|_|"清单编码错误")?)?;
         let errors = validate(&m,id,Some(&stage));
         if !errors.is_empty() { return Err(errors.join("；")); }
-        if read(&stage,false)? != files { return Err("暂存文件与预览不符".into()); }
+        if read(&stage,false)? != *files { return Err("暂存文件与预览不符".into()); }
         let old = state()?;
         if update {
             crate::runtime::stop(id);

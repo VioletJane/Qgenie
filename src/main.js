@@ -211,7 +211,7 @@ function webInvoke(cmd,args,signal) {
   return fetch('/api/invoke/' + encodeURIComponent(cmd), {
     method: 'POST', signal,
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(/^(workshop_|developer_|component_)/.test(cmd) && {'X-Qgenie-Workshop':'1'}) },
+    headers: { 'Content-Type': 'application/json', ...(cmd.startsWith('plugin_market') && {'X-Qgenie-Market':'1'}), ...(/^(workshop_|developer_|component_)/.test(cmd) && {'X-Qgenie-Workshop':'1'}) },
     body: JSON.stringify(args || {}),
   }).then(async (res) => {
     if (res.status === 401) {
@@ -12704,7 +12704,10 @@ function setPick(p) {
   $('setSub').textContent=SET_NAV[p][1];
   restoreScroll();
   // 插件列表是磁盘上的真实状态，每次进来重扫一遍，别缓存
-  if (p === 'plugins') loadPlugins().then(restoreScroll);
+  if (p === 'plugins') {
+    loadPlugins().then(restoreScroll);
+    if (Date.now() - market.checked > 21600000) readMarket();
+  }
   if (p === 'mcp') loadMcpServers();
   if (p === 'skills') loadSkills();
   // 切到行为页时按当前实例刷一次人格，避免刚启动实例还没选完时一直停在「先选一台设备」
@@ -15993,6 +15996,7 @@ async function loadPlugins() {
   }
   hidePluginCtx();
   PLUG_DATA = d;
+  paintMarket();
   paintWorkspace(linkedWorkspace);
   const dirEl = $('setPlugDir');
   if (dirEl) { dirEl.textContent = d.dir || '—'; dirEl.title = d.dir || ''; }
@@ -16027,21 +16031,17 @@ function checkThemeSource(items) {
   }
 }
 
-$('btnPlugRefresh').addEventListener('click', () => { loadPlugins(); });
-
-$('btnPlugInstall').addEventListener('click', () => withPicker($('btnPlugInstall'), async () => {
-  try {
-    const src = await invoke('pick_folder', {purpose:'install'});
-    if (!src) return;
-    const { preview: p, token } = await invoke('plugin_install', { src });
+// 市场只提供元数据。确认框展示宿主实际验签后的包，而非索引声明。
+async function installPlugin(cmd,args) {
+    const { preview: p, token } = await invoke(cmd,args);
     const signed = p.origin.startsWith('github:');
     const source = signed ? '仓库 ID 与发布者公钥指纹\n' + p.origin.slice(7).replace(':', '\n') : '本地目录 · 未签名\n' + p.origin;
     const action = p.old ? '更新' : '安装';
     const version = p.old ? p.old + ' → ' + p.version : p.version;
     const permissions = p.added.length ? '\n\n' + (p.old ? '新增权限' : '申请权限') + '  ' + p.added.join('、') : '';
-    if (!confirm(action + ' ' + p.id + '  ' + version + '？\n\n' + source + permissions +
+    if (!confirm(action + ' ' + p.id + '  ' + version + '？\n\n' + (args.repo ? args.repo + '\n' : '') + source + permissions +
       (p.review ? '\n更新后暂停，确认权限后可启用。' : '\n\n请仅安装信任的插件。'))) return;
-    const { id } = await invoke('plugin_install', { src, confirm: token });
+    const { id } = await invoke(cmd,{...args,confirm:token});
     await loadPlugins();
     if (p.old) {
       refreshMountedSurfaces(id);
@@ -16050,6 +16050,113 @@ $('btnPlugInstall').addEventListener('click', () => withPicker($('btnPlugInstall
     }
     $('footInfo').textContent = '已' + action + ' ' + id;
     if (p.review) await openApproval(id, p.enabled);
+    return p;
+}
+
+const market={ view:'local', rows:[], results:null, checked:0, busy:false, note:'' };
+const marketTabs=$('marketTabs');
+const marketQuery=$('marketQuery');
+if (IS_WEB_MODE) {
+  $('btnPlugInstall').hidden=true;
+  $('btnOpenPlugDir').hidden=true;
+  $('plugEmpty').textContent='暂无插件，前往插件市场安装。';
+}
+function marketAction(item) {
+  const local=PLUG_DATA?.items?.find(p=>p.id===item.id);
+  if(item.reason) return '不兼容';
+  if(!local) return '安装';
+  if(!local.official && !local.source?.startsWith('github:')) return '本地';
+  if(!local.official && !local.source.startsWith('github:'+item.repository+':')) return '来源不同';
+  const num=v=>v.split('.').map(Number).concat(0,0);
+  const a=num(item.version),b=num(local.version);
+  for(let i=0;i<3;i++) if(a[i]!==b[i]) return a[i]>b[i]?'更新':'已安装';
+  return '已安装';
+}
+
+function paintMarket() {
+  const updates=market.rows.filter(x=>marketAction(x)==='更新');
+  $('marketCount').textContent=updates.length||'';
+  const updating=market.view==='updates';
+  $('marketLocal').hidden=market.view!=='local';
+  $('marketPanel').hidden=market.view==='local';
+  $('marketSearch').hidden=updating;
+  $('marketBatch').hidden=!updating||updates.length<2;
+  for(const b of marketTabs.children)b.setAttribute('aria-pressed',String(b.dataset.view===market.view));
+  for(const b of $('marketPanel').querySelectorAll('button')) b.disabled=market.busy;
+  const list=$('marketList');
+  list.replaceChildren();
+  if(market.view==='local')return;
+  const q=marketQuery.value.trim().toLowerCase();
+  const rows=updating?updates:market.results||market.rows.filter(x=>[x.name,x.description,x.repo,x.id].join(' ').toLowerCase().includes(q));
+  $('marketNote').textContent=market.note;
+  const el=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e;};
+  if(!rows.length&&!market.busy) list.append(el('div','s-row s-sub',updating?'暂无可用更新':q?'未找到匹配插件，可直接搜索 GitHub。':'暂无可用插件'));
+  for(const x of rows){
+    const row=el('div','s-row',''), grow=el('div','grow','');
+    const glyph=el('span','market-glyph',Array.from(x.name.trim())[0]);
+    glyph.style.setProperty('--tone',['#518deb','#38b89a','#b98bde','#ef9a56'][x.repository%4]);
+    const title=el('div','s-t',x.name);
+    const action=marketAction(x);
+    const previous=action==='更新'?PLUG_DATA.items.find(p=>p.id===x.id).version+' → ':'';
+    title.append(el('span','plug-ver',previous+'v'+x.version));
+    grow.append(title);
+    if(x.description)grow.append(el('div','s-sub',x.description));
+    grow.append(el('div','market-meta',x.repo+'   ·   ★ '+x.stars+(x.reason?'   ·   '+x.reason:'')));
+    const btn=el('button','s-btn'+(action==='更新'?' primary':''),action);
+    btn.disabled=market.busy||!['安装','更新'].includes(action);
+    btn.onclick=()=>installMarket([x]);
+    row.append(glyph,grow,btn);
+    list.append(row);
+  }
+}
+async function readMarket(query='',refresh=false){
+  if(market.busy)return;
+  market.busy=true;market.note='正在检查 GitHub…';paintMarket();
+  try{
+    const data=await invoke('plugin_market',{query,refresh});
+    if(!Array.isArray(data?.items))throw Error('市场暂不可用');
+    if(query){
+      if(marketQuery.value.trim()===query)market.results=data.items;
+    }else{
+      market.rows=data.items;market.results=null;market.checked=Date.now();
+    }
+    market.note=data.note;
+  }catch(e){market.note=String(e.message||e);}
+  finally{market.busy=false;paintMarket();}
+}
+async function installMarket(items){
+  if(market.busy)return;
+  market.busy=true;
+  let done=0;
+  try{
+    for(const {repo,id,version} of items){
+      market.note='正在下载并验证 '+repo+'…';paintMarket();
+      const p=await installPlugin('plugin_market_install',{repo,id,version});
+      if(!p){market.note='已取消';return;}
+      done++;
+      if(p.review){market.note='请先确认权限';return;}
+    }
+    market.note='已完成 '+done+' 项';
+  }catch(e){market.note=String(e.message||e);}
+  finally{market.busy=false;paintMarket();}
+}
+marketTabs.onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  market.view=b.dataset.view;paintMarket();
+  if(!market.checked&&market.view!=='local')readMarket();
+};
+marketQuery.oninput=()=>{market.results=null;paintMarket();};
+$('marketSearch').onsubmit=e=>{e.preventDefault();readMarket(marketQuery.value.trim(),true);};
+$('marketRefresh').onclick=()=>{marketQuery.value='';readMarket('',true);};
+$('marketBatch').onclick=()=>installMarket(market.rows.filter(x=>marketAction(x)==='更新'));
+
+$('btnPlugRefresh').addEventListener('click', () => { loadPlugins(); });
+
+$('btnPlugInstall').addEventListener('click', () => withPicker($('btnPlugInstall'), async () => {
+  try {
+    const src = await invoke('pick_folder', {purpose:'install'});
+    if (!src) return;
+    await installPlugin('plugin_install',{src});
   } catch (e) {
     setFootStatus('安装失败：' + (e?.message || e), 4500);
   }

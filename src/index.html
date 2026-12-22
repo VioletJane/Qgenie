@@ -1655,7 +1655,23 @@
 
     <!-- ========== 插件 ========== -->
     <section class="pane" id="panePlugins">
-      <div class="sec-t">已安装</div>
+      <div id="marketTabs" class="market-tabs" role="group" aria-label="插件视图">
+        <button type="button" data-view="local" aria-pressed="true">已安装</button>
+        <button type="button" data-view="discover" aria-pressed="false">插件市场</button>
+        <button type="button" data-view="updates" aria-pressed="false">可更新<span id="marketCount"></span></button>
+      </div>
+      <div id="marketPanel" hidden>
+        <form id="marketSearch" class="market-bar">
+          <input id="marketQuery" type="search" aria-label="搜索插件或输入 GitHub 仓库地址" placeholder="搜索插件或粘贴 GitHub 仓库地址" maxlength="256">
+          <button type="submit" class="s-btn">搜索 GitHub</button>
+        </form>
+        <div class="market-bar"><span class="s-sub" id="marketNote" role="status"></span>
+          <button class="s-btn" type="button" id="marketRefresh">刷新</button>
+          <button class="s-btn primary" type="button" id="marketBatch" hidden>全部更新</button>
+        </div>
+        <div class="s-card" id="marketList"></div>
+      </div>
+      <div id="marketLocal">
       <div class="s-hint plug-mem-hint" id="plugMemHint" hidden></div>
       <div class="s-card" id="plugList"></div>
       <div class="s-hint" id="plugEmpty">暂无插件，点击下方「安装」选择插件目录。</div>
@@ -1670,6 +1686,7 @@
             <button class="s-btn" id="btnOpenPlugDir" type="button">打开</button>
           </div>
         </div>
+      </div>
       </div>
     </section>
 

@@ -4443,6 +4443,17 @@ fn plugin_config_set(id: String, values: serde_json::Value) -> Result<(), String
     Ok(())
 }
 
+#[cfg_attr(feature="desktop", tauri::command)]
+async fn plugin_market(query:String,refresh:bool)->Result<serde_json::Value,String>{
+    plugin::market::list(query,refresh).await
+}
+
+#[cfg_attr(feature="desktop", tauri::command)]
+async fn plugin_market_install(state:State<'_,AppState>,repo:String,id:String,version:String,confirm:Option<String>)->Result<serde_json::Value,String>{
+    let busy=state.agent.lock().unwrap().values().any(|rt|rt.is_running());
+    plugin::market::package(repo,id,version,confirm,busy).await
+}
+
 /// 从目录安装插件。返回装进来的 id。
 #[cfg_attr(feature="desktop", tauri::command)]
 async fn plugin_install(state: State<'_, AppState>, src: String, confirm: Option<String>) -> Result<serde_json::Value, String> {
@@ -7061,6 +7072,9 @@ pub(crate) fn dispatch_web_rpc(
         // ---- 插件管理 ----
         "capabilities_get" => Ok(capabilities_get()),
         "plugins_list" => Ok(plugins_list()),
+        "plugin_market" => run_async(plugin_market(arg_opt(&args,"query","").unwrap_or_default(),arg_opt(&args,"refresh","").unwrap_or(false))),
+        "plugin_market_install" => run_async(plugin_market_install(st,arg_req(&args,"repo","")?,arg_req(&args,"id","")?,
+            arg_req(&args,"version","")?,arg_opt(&args,"confirm",""))),
         "plugin_set_enabled" => to_val(plugin_set_enabled(
             arg_req(&args, "id", "")?,
             arg_req(&args, "enabled", "")?,
@@ -7494,6 +7508,8 @@ pub fn desktop() {
             skill_set_enabled,
             skills_open_dir,
             plugins_list,
+            plugin_market,
+            plugin_market_install,
             plugin_create_template,
             plugin_install,
             plugin_uninstall,

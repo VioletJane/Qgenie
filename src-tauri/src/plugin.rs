@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use crate::tool::Cap;
 pub(crate) mod install;
+pub(crate) mod market;
 
 const MANIFEST: &str = "manifest.json";
 const OFFICIAL_SEEDED_FILE: &str = ".official_seeded.json";

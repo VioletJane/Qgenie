@@ -1,0 +1,34 @@
+name: Plugin index
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  contents: write
+concurrency: market-index
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect public release metadata
+        run: node tools/market-index.mjs "$RUNNER_TEMP/market.json"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish only the index on the market branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          blob=$(git hash-object -w "$RUNNER_TEMP/market.json")
+          tree=$(printf '100644 blob %s\tmarket.json\n' "$blob" | git mktree)
+          parent=()
+          if git ls-remote --exit-code origin refs/heads/market >/dev/null; then
+            git fetch --depth=1 origin refs/heads/market
+            [ "$(git rev-parse 'FETCH_HEAD^{tree}')" != "$tree" ] || exit 0
+            parent=(-p FETCH_HEAD)
+          fi
+          commit=$(git commit-tree "$tree" "${parent[@]}" -m "Refresh plugin index")
+          git push origin "$commit:refs/heads/market"

@@ -2831,6 +2831,21 @@ input.cfg-input[type="checkbox"]{flex:none;width:16px;height:16px;padding:0;}
 }
 .surf-dock-head .close:hover{background:var(--border);color:var(--text);}
 
+.market-tabs,.market-bar{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.market-tabs{gap:20px;border-bottom:1px solid var(--border-soft);margin-bottom:16px}
+.market-tabs button{background:none;border:none;border-bottom:2px solid transparent;padding:4px 0 10px;color:var(--text-3);font:inherit;font-size:var(--fs-ui);cursor:pointer}
+.market-tabs button:hover,.market-tabs [aria-pressed=true]{color:var(--text)}
+.market-tabs [aria-pressed=true]{border-color:var(--agent);font-weight:600}
+#marketCount:not(:empty){margin-left:5px;background:color-mix(in srgb,var(--agent) 14%,transparent);padding:1px 6px;border-radius:12px;font-size:11px}
+#marketPanel [hidden],#marketList:empty{display:none}
+#marketQuery,#marketNote{flex:1;min-width:0}
+#marketQuery{background:var(--card);border:1px solid var(--border);border-radius:var(--r-btn,8px);font:inherit;font-size:var(--fs-ui);color:var(--text);padding:8px 12px}
+#marketQuery:focus{outline:1px solid var(--agent)}
+#marketList .s-row{gap:12px;flex-wrap:nowrap}
+#marketList .grow{flex:1;overflow-wrap:anywhere}
+#marketList .s-btn{flex:none}
+.market-glyph{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;flex:none;font-size:16px;font-weight:600;color:var(--text);background:color-mix(in srgb,var(--tone) 17%,var(--card))}
+.market-meta{font-size:11px;margin-top:4px;color:var(--text-3)}
 .plug-official-tag{
   display:inline-flex;align-items:center;vertical-align:1px;
   margin-left:6px;padding:1px 6px;border-radius:999px;

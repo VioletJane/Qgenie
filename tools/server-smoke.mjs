@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, existsSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -47,6 +47,14 @@ try {
   const login=await fetch(url+'/api/auth/login',{method:'POST',body:JSON.stringify({token})});
   assert.equal(login.status,200);
   const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
+  for(const cmd of ['plugin_market','plugin_market_install']){
+    assert.equal((await rpc(cmd,headers)).status,403);
+    assert.equal((await rpc(cmd,{...headers,'X-Qgenie-Market':'1','Sec-Fetch-Site':'cross-site'})).status,403);
+  }
+  mkdirSync(join(dir,'cache'),{recursive:true});
+  writeFileSync(join(dir,'cache','market.json'),'[]');
+  const market=await (await rpc('plugin_market',{...headers,'X-Qgenie-Market':'1'})).json();
+  assert.deepEqual(market.data.items,[]);
   const info=(await (await rpc('env_info',headers)).json()).data;
   assert.equal(info.webMode,true);
   assert.equal(info.apkBuild,false);
