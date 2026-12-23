@@ -29,7 +29,7 @@ const arg = (name, fallback) => {
   return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback;
 };
 const RUNS = Number(arg('runs', '5'));
-const PORT = Number(arg('port', '9345'));
+const PORT = Number(arg('port', '0'));
 const EXE = path.resolve(arg('exe', 'Qgenie-debug.exe'));
 
 if (!fs.existsSync(EXE)) {
@@ -75,7 +75,8 @@ const child = spawn(EXE, [], {
     QGENIE_SESSIONS_DIR: sessions,
     // 插件运行时就是当前这个 node：不依赖用户在 PATH 里装没装
     QGENIE_NODE: process.execPath,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + PORT,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + PORT +
+      (process.env.GITHUB_ACTIONS ? ' --disable-gpu --no-first-run' : ''),
   },
   stdio: ['ignore', out, out],
 });
@@ -110,22 +111,25 @@ function cleanup(code) {
 async function waitForPage(timeoutMs = 25000) {
   const deadline = Date.now() + timeoutMs;
   let status = 'CDP unavailable';
+  const active = path.join(TMP,'data','webview','EBWebView','DevToolsActivePort');
   while (Date.now() < deadline) {
     if (appExit !== null) {
       throw new Error('实例提前退出（exit ' + appExit + '）。'
         + '常见原因：另一个 Qgenie 正在运行，WebView2 数据目录被占用。日志：' + logFile);
     }
     try {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`,{signal:AbortSignal.timeout(1500)})).json();
+      const port = PORT || Number(fs.readFileSync(active,'utf8').split('\n')[0]);
+      if (!Number.isInteger(port) || port<1 || port>65535) throw Error('invalid CDP port');
+      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(1500)})).json();
       status = 'CDP connected, targets: '+list.map(t=>t.type).join(',');
       // Avoid attaching to the transient splash WebView.
       const page = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl &&
         /^https?:\/\/tauri\.localhost\/(?:index\.html)?(?:[?#].*)?$/.test(t.url));
       if (page) return page;
-    } catch (e) { /* 还没起来 */ }
+    } catch (e) { status = e.cause?.code || e.code || e.message; }
     await new Promise((r) => setTimeout(r, bench?25:250));
   }
-  throw new Error('WebView 启动超时：' + status);
+  throw new Error('WebView 启动超时：' + status + ', profile=' + fs.existsSync(path.dirname(active)) + ', portFile=' + fs.existsSync(active));
 }
 
 class Cdp {

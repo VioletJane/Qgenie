@@ -12,10 +12,13 @@ const {pathToFileURL} = require('node:url');
     p.setDefaultTimeout(3500);
     await p.addInitScript(()=>{
       window.calls = [];
+      window.activeTurn={goal:'进行中的会话',steps:1,total_ms:400,finished:'done'};
       window.__TAURI_INTERNALS__ = {invoke: async (cmd,args) => {
         if (cmd.startsWith('agent_')) calls.push([cmd,args]);
+        if (cmd==='list_avds') return ['Pixel','Empty'].map(name=>({name,kind:'local',width:1080,height:1920}));
         if(cmd==='agent_clear'){window.switched=args.archive||'new';return 'd-1';}
         if(cmd==='agent_state'&&window.switched)return {key:'Pixel',task_id:9,revision:1,turns:[],running:false};
+        if(cmd==='agent_state'&&args.avd==='Pixel')return {key:'Pixel',task_id:8,revision:1,turns:[window.activeTurn],running:false};
         if (cmd==='agent_archives') return args.avd==='Pixel' ? [
           {id:'a-1',archived_at:1797101200000,goals:['在设置中查看电池用量','检查省电模式是否开启','查看耗电最多的应用']},
           {id:'b-1',archived_at:1797014800000,goals:['打开相册']},
@@ -50,7 +53,7 @@ const {pathToFileURL} = require('node:url');
     await p.evaluate(()=>{
       window.setTheme('dark');
       selected='Pixel';
-      renderAgentHistory([{goal:'进行中的会话',steps:1,total_ms:400,finished:'done'}]);
+      renderAgentHistory([window.activeTurn]);
       window.original=$('agentHistory').innerHTML;
     });
     for (const [status, label] of Object.entries({nonzero:'非零退出', unconfirmed:'效果未确认', partial:'部分结果'})) {
@@ -150,5 +153,10 @@ const {pathToFileURL} = require('node:url');
     await p.waitForFunction(()=>window.switched==='new');
     assert.deepEqual(errors,[]);
     console.log('归档筛选、延迟回包隔离、回放与快照沿用、开发者统计、空状态和当前会话保护通过');
+  } catch (error) {
+    const page=browser.contexts()[0]?.pages()[0];
+    if (page && process.env.QG_TEST_REPORT)
+      await page.screenshot({path:require('node:path').join(process.env.QG_TEST_REPORT,'archive.png'),timeout:3000}).catch(console.error);
+    throw error;
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

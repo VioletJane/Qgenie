@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 
+// Quotas roll over at UTC+8, while the fish sleeps according to local time.
+process.env.TZ = 'Asia/Shanghai';
 const src = readFileSync(new URL('../src-tauri/templates/examples/big-fat-fish/index.mjs', import.meta.url), 'utf8');
 const handlers = {}, intervals = {}, runs = [];
 const saved = new Map();

@@ -30,7 +30,14 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
       return route.fulfill({path:root + id + '/' + file});
     });
     await p.addInitScript(() => {
-      if (top !== window) return;
+      if (top !== window) {
+        // Out-of-process frames can inherit the runner's reduced motion preference.
+        if (location.pathname.endsWith('/big-fat-fish/overlay.html')) {
+          const media = window.matchMedia.bind(window);
+          window.matchMedia = query => media(query === '(prefers-reduced-motion: reduce)' ? 'not all' : query);
+        }
+        return;
+      }
       window.events = [];
       window.leads=[];
       window.fish = {position_version:0,prefs:{motion_mode:'gentle',sprite_scale:100}};
@@ -314,7 +321,7 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
     const page = browser.contexts()[0]?.pages()[0];
     const overlay = page?.frames().find(f=>f.url().includes('/big-fat-fish/overlay.html'));
     if (overlay) console.error('Fish state:',await overlay.evaluate(()=>({
-      moving:grab?.moving, angle, quiet:quiet(), animation:$('actor').className
+      moving:grab?.moving, angle, quiet:quiet(), reduced:reduced.matches, mode:fishData.prefs?.motion_mode, animation:$('actor').className
     })).catch(()=>null));
     if (page && process.env.QG_TEST_REPORT)
       await page.screenshot({path:require('node:path').join(process.env.QG_TEST_REPORT,'fish.png'),timeout:3000}).catch(console.error);
