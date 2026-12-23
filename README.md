@@ -57,6 +57,6 @@ cargo run --locked --manifest-path src-tauri/Cargo.toml --no-default-features --
 
 模型执行任务时可能接收屏幕、控件文字或相关文件。请先了解模型服务商的数据政策，检查敏感操作再授权。分享问题前先检查诊断包，不要上传整个运行目录。
 
-[操作与工坊](docs/使用指南.md) · [数据迁移](docs/存储与迁移.md) · [Agent 与会话](docs/Agent.md) · [插件系统](docs/插件系统.md) · [编写插件](docs/插件作者指南.md) · [SDK](sdk/README.md) · [开发说明](docs/开发.md) · [发布流程](docs/发布入门.md)
+[使用指南](docs/使用指南.md) · [存储与迁移](docs/存储与迁移.md) · [软件更新](docs/软件更新.md) · [Linux 部署](docs/Linux服务.md) · [问题反馈](docs/公测反馈.md)
 
 自有代码采用 [MIT 许可](LICENSE)。Logo、立绘和第三方组件的使用范围见[许可与素材清单](THIRD_PARTY_NOTICES.md)。

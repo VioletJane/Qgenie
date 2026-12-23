@@ -483,7 +483,7 @@ pub fn log_tail(id: &str, max_lines: usize) -> Result<String, String> {
     Ok(lines[start..].join("\n"))
 }
 
-/// 运行时插件数量的提示阈值。数字来自 [性能基线](../docs/性能基线.md)：
+/// 运行时插件数量的提示阈值，依据本地实测内存占用：
 /// 单 sidecar 约 42MB，6 个约 250MB；超过这条线才值得打断用户。
 /// 纯界面插件没有 sidecar，不计入。
 pub const SIDECAR_WARN_COUNT: usize = 6;

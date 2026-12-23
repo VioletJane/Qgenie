@@ -54,15 +54,7 @@ export QGENIE_HOME=/var/lib/qgenie
 首次发布选择「新建发布密钥」，以后同包名使用「复用发布密钥」。仅通过 HTTPS 或本机回环地址输入签名密码。管理员请分别备份服务数据目录下的 `developer/release-keys/<包名>.p12`、`developer/versions/` 和密码。私钥由服务器保管，不随 APK 或源码下载。遗失密码或密钥将影响后续升级。
 
 低内存服务器优先使用单个 Gradle 工作线程，按可用内存限制堆大小。可用内存不足 1152 MiB 时拒绝新编译。该数值是启动检查，不能保证编译期间不会发生内存不足。
-- Ctrl+C 或 SIGTERM 会结束服务并清理流、插件和子进程，不主动关闭已运行的模拟器。--stop-on-eof 用于自动化测试。
-
-## 本机验证
-
-有 Node.js 的 Linux 环境中，在仓库根目录运行以下命令。测试创建临时目录，检查登录、WebUI RPC、访问隔离及正常退出，不需要真实设备。
-
-```sh
-node tools/server-smoke.mjs src-tauri/target/release/qgenie-server
-```
+- Ctrl+C 或 SIGTERM 会结束服务并清理流、插件和子进程，不主动关闭已运行的模拟器。
 
 ## ReDroid 实例
 

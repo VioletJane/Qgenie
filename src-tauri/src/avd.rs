@@ -1213,7 +1213,7 @@ pub fn avd_of_serial(sdk: &SdkPaths, serial: &str) -> String {
 /// 设备列表的实时快照，由常驻 `adb track-devices` 线程维护。
 ///
 /// 为什么不让前端每 2 秒调 `adb devices`：那是一次进程 fork + 35–40ms 的同步等待，
-/// 落在 WebView 的 IPC 回调路径上，实测会周期性挤掉一帧（见 docs/卡顿归因与修复.md）。
+/// 落在 WebView 的 IPC 回调路径上，实测会周期性挤掉一帧。
 /// `adb track-devices` 是一条长连接，设备增删时由 adb server 主动推送。
 ///
 /// 协议（实测确认，不是照文档猜）：每次变化先发 4 位十六进制长度 + `\r\n`，

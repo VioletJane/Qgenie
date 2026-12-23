@@ -21,7 +21,7 @@ An Android device management and AI Agent workbench for Windows desktop and head
 
 ## Planned Distribution Packages
 
-Prebuilt binaries are not yet available for download. Once released, Qgenie will be distributed in three packages (see [Software Updates & Releases](docs/软件更新.md)):
+Prebuilt binaries are not yet available for download. Once released, Qgenie will be distributed in three packages (see [Software Updates](docs/软件更新.md)):
 
 - **`Qgenie-setup-x64.exe` (Windows x64 User Installer)**: Requires WebView2 Runtime. Installs per-user under `%LOCALAPPDATA%\Programs\Qgenie` without administrator privileges and preserves user settings, sessions, instances, and images upon uninstallation.
 - **`Qgenie-windows-x64.zip` (Windows x64 Portable Archive)**: Requires WebView2 Runtime. Extract to a writable local directory and run `Qgenie.exe` directly with directory-isolated user data.
@@ -56,11 +56,6 @@ cd src-tauri/target/release
 
 - **Local & SSH Access**: By default, `qgenie-server` binds only to `127.0.0.1` and writes an initial access token to `<home>/data/config/webui.json`. Open `127.0.0.1:8765` in a browser and sign in with that token. For remote hosts, tunnel the loopback port over SSH (`ssh -N -L 8765:127.0.0.1:8765 <user>@<host>`).
 - **LAN & Security Boundaries**: LAN listening requires setting `QGENIE_WEB_TOKEN` (24–128 non-whitespace ASCII characters) and passing `--lan` explicitly. Because the built-in server speaks plain HTTP and grants device and Agent control to authenticated sessions, never expose it directly to the public internet.
-- **Smoke Verification**: From the repository root with Node.js installed, verify headless startup, auth, and WebUI RPC without a physical device:
-
-```sh
-node tools/server-smoke.mjs src-tauri/target/release/qgenie-server
-```
 
 For systemd deployment, optional ReDroid container management, and server-side App Workshop setup, see [Headless Linux WebUI Server](docs/Linux服务.md).
 
@@ -70,13 +65,10 @@ Current detailed guides (in Chinese):
 
 - [User Guide](docs/使用指南.md) · [Storage & Migration](docs/存储与迁移.md)
 - [Headless Linux WebUI Server](docs/Linux服务.md)
-- [Agent Execution & Sessions](docs/Agent.md)
-- [Plugin System](docs/插件系统.md) · [Plugin Author Guide](docs/插件作者指南.md) · [Plugin SDK](sdk/README.md)
-- [Development & Release Checks](docs/开发.md) · [Plugin Performance Baseline](docs/性能基线.md)
-- [Software Updates & Releases](docs/软件更新.md) · [Public Beta Feedback Guide](docs/公测反馈.md)
+- [Software Updates](docs/软件更新.md) · [Public Beta Feedback Guide](docs/公测反馈.md)
 
 ## License & Privacy
 
 - First-party source code is licensed under the [MIT License](LICENSE). Logos, character artwork, and bundled third-party notices are listed in [Third-Party Notices & Asset Manifest](THIRD_PARTY_NOTICES.md).
 - For bug reports or suggestions, see the [Public Beta Feedback Guide](docs/公测反馈.md). You can optionally export a local diagnostic ZIP (`diagnostics.json` only, never auto-uploaded) from **Settings → About → Export Diagnostics** and inspect it before sharing.
-- Active runtime directories may contain model API keys, session logs, screenshots, WebUI tokens, and virtual device disks. Publish only reviewed Git source commits—never archive and upload a live working directory—and verify third-party license terms before redistributing external components.
+- Active runtime directories may contain model API keys, session logs, screenshots, WebUI tokens, and virtual device disks. Keep these files private when sharing feedback.
