@@ -27,7 +27,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           QGENIE_HELPER_CERT_SHA256: ${{ vars.QGENIE_HELPER_CERT_SHA256 }}
         run: |
-          sdkmanager 'build-tools;34.0.0'
+          tools="$ANDROID_HOME/build-tools/34.0.0"
+          if [[ ! -x "$tools/aapt2" || ! -f "$tools/lib/apksigner.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;34.0.0'
+          fi
           gh release download "$(python3 tools/release-helper.py --tag)" -p helper.apk -D dist
           python3 tools/release-helper.py
       - uses: actions/upload-artifact@v4
