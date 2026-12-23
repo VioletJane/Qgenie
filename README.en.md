@@ -10,7 +10,9 @@
 
 `00:04` Build an APK · `00:13` Test it · `00:42` Control a phone · `01:02` Diagnose logs · `01:25` Explore plugins · `01:38` Meet 大肥鱼
 
-**Pre-release** · Installers are not available yet. You can [build from source](#quick-start-from-source). Mirroring a phone requires neither an emulator image nor an AI model.
+**[First public beta · v0.1.0-beta.1](https://github.com/VioletJane/Qgenie/releases/tag/v0.1.0-beta.1)** · [Windows installer](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-setup-x64.exe) · [Portable ZIP](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-windows-x64.zip) · [Linux server](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-linux-x64.tar.gz)
+
+Mirroring a phone requires neither an emulator image nor an AI model. All three packages include the Android helper.
 
 ## From a prompt to an app on your phone
 
@@ -104,9 +106,9 @@ Use the Windows desktop app or run the Linux service and connect through the Web
 
 [Preview the English interface](docs/assets/webui.png) · [Linux setup](docs/Linux服务.md)
 
-## Planned Distribution Packages
+## Choose a package
 
-Prebuilt binaries are not yet available for download. Once released, Qgenie will be distributed in three packages (see [Software Updates](docs/软件更新.md)):
+For first-time setup, choose a complete package below. See [Software Updates](docs/软件更新.md) for future upgrades.
 
 - **`Qgenie-setup-x64.exe` (Windows x64 User Installer)**: Requires WebView2 Runtime. Installs per-user under `%LOCALAPPDATA%\Programs\Qgenie` without administrator privileges and preserves user settings, sessions, instances, and images upon uninstallation.
 - **`Qgenie-windows-x64.zip` (Windows x64 Portable Archive)**: Requires WebView2 Runtime. Extract to a writable local directory and run `Qgenie.exe` directly with directory-isolated user data.

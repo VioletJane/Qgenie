@@ -10,7 +10,9 @@
 
 视频速览　00:04 开发 APK　·　00:13 自主测试　·　00:42 操作手机　·　01:02 日志诊断　·　01:25 插件市场与开发　·　01:38 大肥鱼放风
 
-**公测准备中** · 暂无安装包，可[从源码启动](#从源码启动)。只想投屏？连接真机就能使用，无需配置模型或下载模拟器镜像。
+**[首个公开测试版 · v0.1.0-beta.1](https://github.com/VioletJane/Qgenie/releases/tag/v0.1.0-beta.1)**　[Windows 安装版](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-setup-x64.exe) · [便携版](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-windows-x64.zip) · [Linux 服务端](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-linux-x64.tar.gz)
+
+只想投屏？连接真机就能使用，无需配置模型或下载模拟器镜像。首次使用请选择上面的完整安装包，感知助手已随包提供。
 
 ## 说出想法，让 Agent 把它装进手机
 
@@ -108,7 +110,7 @@ Windows 提供桌面工作台，Linux 可只运行后台服务，用 WebUI 连�
 
 ## 选哪个版本
 
-| 使用场景 | 计划提供的文件 | 使用方式 |
+| 使用场景 | 下载文件 | 使用方式 |
 | --- | --- | --- |
 | Windows x64 日常使用 | `Qgenie-setup-x64.exe` | 安装到当前用户目录，无需管理员权限。卸载保留个人数据 |
 | Windows x64 便携使用 | `Qgenie-windows-x64.zip` | 解压到可写目录，运行 `Qgenie.exe` |
