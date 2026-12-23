@@ -1,32 +1,26 @@
-<p align="center"><img src="src/logo.png" width="80" alt="Qgenie"></p>
-
 <h1 align="center">Qgenie</h1>
 
-<p align="center"><strong>Your Android workbench</strong><br>Control a phone from your computer, give an AI agent a task, or build and test an Android app together.</p>
+<p align="center"><strong>An all-in-one Android agent</strong><br>Control your phone with a mouse and keyboard, delegate tasks, or build and test Android apps on a connected device.</p>
 
 <p align="center"><a href="README.md">简体中文</a> · <a href="#quick-start-from-source">Build from source</a> · <a href="#documentation">Guides</a></p>
 
-**Pre-release** · Installers are not available yet.
+[![Qgenie demo. Click to open the full video showing a connected device alongside the agent conversation.](docs/assets/cover.png)](https://github.com/VioletJane/Qgenie/raw/refs/heads/main/docs/assets/qgenie.mp4)
 
-![Pixel Island running on an Android emulator next to the Agent's APK delivery in Qgenie](docs/assets/island.png)
+<p align="center"><strong>▶ <a href="https://github.com/VioletJane/Qgenie/raw/refs/heads/main/docs/assets/qgenie.mp4">Watch or download the demo</a></strong> · Chinese · 01:58 · 1440p · MP4 · 25.5 MB · <a href="docs/assets/qgenie.mp4">Video file</a></p>
 
-<p align="center">Windows desktop · <a href="docs/assets/linux.png">Linux WebUI in action</a> · <a href="docs/assets/webui.png">English UI preview</a></p>
+`00:04` Build an APK · `00:13` Test it · `00:42` Control a phone · `01:02` Diagnose logs · `01:25` Explore plugins · `01:38` Meet 大肥鱼
 
-## Connect a device
+**Pre-release** · Installers are not available yet. You can [build from source](#quick-start-from-source). Mirroring a phone requires neither an emulator image nor an AI model.
 
-Mirror a USB phone, remote ADB device, or emulator. Use your mouse and keyboard, share the clipboard, capture screenshots, and transfer files. Mirroring a phone requires neither an emulator image nor an AI model.
+## From a prompt to an app on your phone
 
-Once you configure a model, choose a device and try this request.
+> Make a pixel-art focus timer. Earn coins for focusing, then buy a cherry tree and a windmill for a tiny island. When night falls, light up the lighthouse.
 
-> Open Settings and find the Android version. Don't change anything.
+We made **Pixel Island** in App Workshop. Pick a device on the left, watch the app run in the center, and follow the build in the agent conversation on the right.
 
-Watch the agent navigate, review approval requests, and replay the steps later. Each device keeps its own conversation.
+![Pixel Island running on an Android emulator next to the APK delivery in Qgenie](docs/assets/island.png)
 
-## From a focus timer to a tiny island
-
-> Build a pixel-art focus timer. Earn coins as you focus, then spend them on a cherry tree and a windmill to grow your island.
-
-We used **App Workshop** to build Pixel Island, install its APK on an emulator, and verify the installed build. Here’s the same island by day, at sunset, and on a rainy night.
+The agent can edit Kotlin sources, read compiler errors, and rebuild. Ask for just the APK, or have the agent install it on the selected device, verify the build, and open it for testing.
 
 <p align="center">
   <img src="docs/assets/day.png" width="31%" alt="Windmill and cherry tree by day">
@@ -34,21 +28,81 @@ We used **App Workshop** to build Pixel Island, install its APK on an emulator, 
   <img src="docs/assets/night.png" width="31%" alt="The lighthouse on a rainy night">
 </p>
 
-Does the tree stay where you planted it after a restart? Does the timer award coins? **Test Workshop** records the expected outcome, actual behavior, and evidence for each build. All nine checks in this demo passed.
+### Let the agent test, fix, and retest
 
-![Pixel Island test report with the first launch check expanded](docs/assets/report.png)
+> Buy a tree and place it on the island. Close the app and reopen it. Is the tree still there? Do the coins arrive when the timer ends?
 
-## A little company
+With Test Workshop enabled, the agent can run each check on the device and compare the outcome with the expected result. If a check fails, ask it to record reproduction steps, inspect logs, fix the project, and rerun the check on a new build.
 
-<img align="right" src="docs/assets/fish.png" width="180" alt="The desktop companion reacts to being picked up">
+<details>
+<summary>Pixel Island test report · All 9 checks passed in this run</summary>
 
-Pick up **大肥鱼**, the companion who lives beside your mirrored screen. Let her explore and see what she writes in her journal.
+![Test results with the initial state check expanded](docs/assets/report.png)
 
-Enable Performance Overlay to track frame rate and memory, customize colors with Theme Workshop, or connect your own tools using [plugins](docs/插件作者指南.md), skills, and MCP.
+</details>
 
-The interface follows your system or browser language. You can switch between English and Simplified Chinese. Official plugins are in Chinese.
+## Three ways to connect
+
+![Local instances, USB phones, and remote ADB connections](docs/assets/controls.png)
+
+| Device | Getting started |
+| --- | --- |
+| Virtual Android device | Create an AVD on Windows or a ReDroid instance on a configured Linux server |
+| Physical phone | Enable USB debugging and authorize the computer, or pair wirelessly on Android 11+ |
+| Remote ADB device | Enter its address and port on a trusted network |
+
+Mirroring uses **scrcpy**. Type, swipe, share the clipboard, take screenshots, and transfer files. Adjust resolution, frame rate, bitrate, and touch indicators per device. Each device keeps its own conversation.
+
+## Give the agent a task and review each step
+
+> Open Settings and find the Android version. Don't change anything.
+
+![Inspecting the Android UI hierarchy and control properties](docs/assets/inspect.png)
+
+- **Choose a model.** Use a supported provider or configure your own API. The agent can use screen captures and the UI hierarchy to locate controls.
+- **Reduce round trips.** The agent can group predictable actions together and load tools and skills on demand to save context. Check token usage in the conversation.
+- **Review decisions.** Check approval requests as they come in. Replay saved steps without running the model or repeating actions on the device.
+
+## A red Logcat line. Did the app crash?
+
+![Agent diagnosis tracing a log entry to mapper.ranchu](docs/assets/diagnosis.png)
+
+In developer mode, filter logs by app, severity, or regular expression and send them to the agent in one click. In the demo, a red line appeared after setting an alarm. The agent traced it to the emulator's graphics component, `mapper.ranchu`, and found no evidence of a crash in the clock app.
+
+## Bring your own tools
+
+- **Skills** package repeatable workflows such as a test plan or a debugging checklist.
+- **MCP** connects the built-in agent to tools over stdio or HTTP.
+- **External agents** such as Codex can use Android tools through the desktop MCP server. You can review operations and revoke access.
+
+### Find a plugin or build your own
+
+Official plugins include App Workshop, Test Workshop, a performance overlay, and a theme editor. The marketplace discovers GitHub projects tagged `qgenie-plugin`. Check the source and permissions before installing.
+
+<p align="center">
+  <img src="docs/assets/market.png" width="49%" alt="Marketplace interface with illustrative listings">
+  <img src="docs/assets/extensions.png" width="49%" alt="JavaScript SDK interfaces for events, device state, tools, and storage">
+</p>
+
+Use the **JavaScript SDK** to build a custom panel, respond to device events, store plugin data, or register an agent tool. Plugins declare the capabilities they need for you to approve. [Plugin author guide (Chinese) →](docs/插件作者指南.md)
+
+### A companion on your desktop
+
+<img align="right" src="docs/assets/fish.png" width="136" alt="大肥鱼 being picked up">
+
+Pick up **大肥鱼** and give her a gentle shake, or let her roam and explore the phone on her own. Read her journal when she gets back.
 
 <br clear="all">
+
+![大肥鱼 exploring a packing list app](docs/assets/roaming.png)
+
+## Desktop or browser
+
+Use the Windows desktop app or run the Linux service and connect through the WebUI. The interface follows the system or browser language by default. You can switch between Chinese and English. Official plugins remain in Chinese.
+
+![Linux WebUI](docs/assets/linux.png)
+
+[Preview the English interface](docs/assets/webui.png) · [Linux setup](docs/Linux服务.md)
 
 ## Planned Distribution Packages
 

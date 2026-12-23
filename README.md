@@ -1,54 +1,110 @@
-<p align="center"><img src="src/logo.png" width="80" alt="Qgenie"></p>
-
 <h1 align="center">Qgenie</h1>
 
-<p align="center"><strong>你的 Android 工作台</strong><br>用键鼠操作手机，让 AI 助手执行任务，或一起开发和测试 Android 应用。</p>
+<p align="center"><strong>一体式 Android Agent</strong><br>用键鼠操控手机，交给 Agent 执行任务，或从一句需求开始，开发、测试和调试 Android 应用。</p>
 
-<p align="center"><a href="README.en.md">English</a> · <a href="docs/使用指南.md">使用指南</a> · <a href="docs/Linux服务.md">Linux 部署</a> · <a href="docs/公测反馈.md">问题反馈</a></p>
+<p align="center"><a href="README.en.md">English</a> · <a href="#从源码启动">从源码启动</a> · <a href="docs/使用指南.md">使用指南</a> · <a href="docs/Linux服务.md">Linux 部署</a> · <a href="docs/公测反馈.md">问题反馈</a></p>
 
-**公测准备中** · 暂无安装包，可[从源码启动](#从源码启动)。
+[![Qgenie 宣传片封面，点击获取完整视频。左侧是产品定位，右侧是正在运行像素小岛的 Android 工作台](docs/assets/cover.png)](https://github.com/VioletJane/Qgenie/raw/refs/heads/main/docs/assets/qgenie.mp4)
 
-![Windows 实拍，左侧选择实例，中间运行《像素小岛》，右侧是 Agent 的 APK 交付结果](docs/assets/island.png)
+<p align="center"><strong>▶ <a href="https://github.com/VioletJane/Qgenie/raw/refs/heads/main/docs/assets/qgenie.mp4">观看或下载完整宣传片</a></strong>　01:58 · 1440p · MP4 · 25.5 MB　<a href="docs/assets/qgenie.mp4">仓库内文件</a></p>
 
-<p align="center">Windows 桌面实拍 · <a href="docs/assets/linux.png">Linux WebUI 实拍</a> · <a href="docs/assets/webui.png">英文界面预览</a></p>
+视频速览　00:04 开发 APK　·　00:13 自主测试　·　00:42 操作手机　·　01:02 日志诊断　·　01:25 插件市场与开发　·　01:38 大肥鱼放风
 
-## 先连上一台设备
+**公测准备中** · 暂无安装包，可[从源码启动](#从源码启动)。只想投屏？连接真机就能使用，无需配置模型或下载模拟器镜像。
 
-连接 USB 真机、远程 ADB 设备或模拟器，就能在电脑上滑动、打字、截图和传文件。只用真机投屏，无需下载模拟器镜像，也不用配置模型。
+## 说出想法，让 Agent 把它装进手机
 
-配置模型后，选中设备，在右侧输入一句话试试。
+> 做一个像素风的专注计时器。每专注一段时间就赚一些金币，用它们买樱花树和风车。天黑了，让岛上的灯塔亮起来。
 
-> 打开系统设置，找到 Android 版本，只查看，不修改任何设置。
+这是用 **应用工坊** 做出来的《像素小岛》。左边选设备，中间看应用实际运行，右边随时给 Agent 提需求、看构建进度、拿到 APK。
 
-你可以看着助手在屏幕上操作，检查需要批准的请求，完成后回放步骤。每台设备有自己的会话。
+![Windows 桌面实拍，像素小岛运行在模拟器中，右侧是 Agent 的 APK 交付结果](docs/assets/island.png)
 
-## 从一个想法到一座小岛
-
-> 做一个像素风的专注计时器。每专注一段时间就能赚金币，用它买一棵樱花树、一架风车，慢慢建起自己的小岛。
-
-这是我们用 **应用工坊** 实测的《像素小岛》。助手生成了 APK，安装到模拟器并核对版本。下面是同一个应用里的白天、黄昏和雨夜。
+Agent 可以直接修改 Kotlin 工程，遇到编译错误就查看报错、修改代码、重新构建。你可以只拿 APK，也可以要求它安装到指定实例、核对版本，再打开应用验收。
 
 <p align="center">
-  <img src="docs/assets/day.png" width="31%" alt="白天，海边的风车和樱花树">
+  <img src="docs/assets/day.png" width="31%" alt="白天，风车和樱花树">
   <img src="docs/assets/dusk.png" width="31%" alt="黄昏，夕阳下的码头">
   <img src="docs/assets/night.png" width="31%" alt="雨夜，灯塔亮起">
 </p>
 
-摆好的树重开后还在吗？专注倒计时结束，金币会到账吗？把同一版 APK 交给 **测试工坊**，就能按版本查看用例、预期、实际结果和证据。下图是这次演示的报告，9 项用例全部通过。
+### Agent 自己测试，发现问题再自己修复
 
-![像素小岛测试报告，展开首次启动初始状态用例](docs/assets/report.png)
+> 买一棵树摆好，关掉应用再打开，看看它还在不在。再试试倒计时结束后金币会不会到账。
 
-## 工作台里还住着一条鱼
+启用 **测试工坊**，Agent 可以在设备上逐步操作，对照预期检查结果。遇到问题，让它记录复现步骤、查看日志、回到工程修复，再装上新版本复测。每轮报告都能回看版本、用例和证据。
 
-<img align="right" src="docs/assets/fish.png" width="180" alt="大肥鱼被拖起时的反应">
+<details>
+<summary>查看《像素小岛》实测报告 · 本次 9 项用例全部通过</summary>
 
-启用 **大肥鱼**，她会在投屏旁陪你。试着把她拎起来，或者让她出去「放风」，回来翻翻她写的手账。
+![测试报告，展开首次启动初始状态用例](docs/assets/report.png)
 
-想看帧率和内存占用，可以开启 **性能悬浮窗**。喜欢自己配色，可以打开 **主题工坊**。还可以通过[插件](docs/插件作者指南.md)、技能和 MCP 接入自己的工具。
+</details>
 
-界面默认跟随系统或浏览器语言，可手动切换中英文。官方插件保留中文。
+## 三种方式，接入 Android
+
+![自建实例、USB 真机、远程 ADB 三种连接方式](docs/assets/controls.png)
+
+| 手边有什么 | 从哪里开始 |
+| --- | --- |
+| 一台电脑或服务器 | 在 Windows 创建 AVD，或在配置好 ReDroid 的 Linux 服务器上创建实例 |
+| 一部 Android 手机 | 开启 USB 调试并授权，Android 11 及以上也可无线配对 |
+| 已开放 ADB 的远程设备 | 在可信网络内填入设备地址和端口，按需完成配对或授权 |
+
+投屏基于 **scrcpy**。滑动、打字、共享剪贴板、截图、传文件都能在电脑上完成。长边、帧率、码率和触摸点可按设备调整。每台设备保留自己的会话，切换时能接着上次的任务继续。
+
+## 一句话交代任务，每一步都能回看
+
+> 打开系统设置，找到 Android 版本。只查看，不修改任何设置。
+
+![控件检视，查看 Android 界面里可交互的控件和属性](docs/assets/inspect.png)
+
+- **选你熟悉的模型** · 配置内置供应商或自定义 API。执行任务时，Agent 可以结合屏幕和控件树定位目标。
+- **少等几轮** · 定位、点击、输入等可预判的操作可以合并执行。工具和技能按需加载，减少重复发送的上下文，界面可查看 Token 用量。
+- **看清它做过什么** · 在操作前检查审批请求，完成后按步骤回看画面与控件树。历史回放不会再次操作设备，也不会调用模型。
+
+## Logcat 报红，先让 Agent 看看
+
+![Agent 根据 Logcat 日志定位到 mapper.ranchu，本次未发现闹钟应用崩溃](docs/assets/diagnosis.png)
+
+在开发模式下按应用、级别或正则筛选日志，一键交给 Agent 诊断。视频里，闹钟操作后出现了一条红色日志。Agent 追到模拟器图形组件 `mapper.ranchu`，没有找到闹钟应用崩溃的证据。先确认错误来自哪里，再决定要不要改代码。
+
+## 把自己的工具接进来
+
+| 想做什么 | 怎么接入 |
+| --- | --- |
+| 复用一套测试或排障步骤 | 写成 **Skill**，需要时再让 Agent 读取 |
+| 让内置 Agent 使用现有工具 | 添加 **MCP** 服务，支持 stdio 和 HTTP |
+| 让外部 Agent 操作 Android | 在桌面端把设备能力提供给支持 MCP 的客户端，例如 Codex。可审批操作、撤销连接 |
+
+### 从插件市场到自己的插件
+
+官方插件包括应用工坊、测试工坊、性能悬浮窗和主题工坊。插件市场还会从 GitHub 发现带有 `qgenie-plugin` 主题的项目。安装前请核对来源和所需权限。
+
+<p align="center">
+  <img src="docs/assets/market.png" width="49%" alt="插件市场界面示例，使用演示数据">
+  <img src="docs/assets/extensions.png" width="49%" alt="JavaScript 插件接口，可读设备状态、响应事件、注册工具和保存数据">
+</p>
+
+想在设备连接时自动打开自己的面板，或者给 Agent 加一个团队专用工具？用 **JavaScript SDK** 就能把界面、设备事件、工具和本地数据接起来。插件按需声明能力，由你授权。[从第一个插件开始 →](docs/插件作者指南.md)
+
+### 工作台里还住着一条鱼
+
+<img align="right" src="docs/assets/fish.png" width="136" alt="大肥鱼被拎起来时的反应">
+
+把 **大肥鱼** 拎起来，轻轻晃一下，看看她的反应。你也可以让她出去「放风」，她会自己玩、自己探索手机。回来翻翻她的手账，看看她刚才去了哪里。
 
 <br clear="all">
+
+![大肥鱼放风实录，她自己打开了行囊清单](docs/assets/roaming.png)
+
+## 在桌面操作，也能从浏览器接手
+
+Windows 提供桌面工作台，Linux 可只运行后台服务，用 WebUI 连接。主界面默认跟随系统或浏览器语言，支持手动切换中英文。官方插件保留中文。
+
+[![Linux WebUI 实拍，点击查看原图](docs/assets/linux.png)](docs/assets/linux.png)
+
+[查看英文界面](docs/assets/webui.png) · [部署 Linux 服务](docs/Linux服务.md)
 
 ## 选哪个版本
 
