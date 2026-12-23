@@ -1,6 +1,8 @@
 param([switch]$Offline, [switch]$Helper)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$previousMeta = $env:QGENIE_DEBUG_HELPER_META
+$env:QGENIE_DEBUG_HELPER_META = $null
 Push-Location $root
 try {
     $argsBuild = @()
@@ -25,15 +27,16 @@ try {
             if ($info.applicationId -ne 'com.qgenie.helper') { throw 'Unexpected helper package' }
             $v = $info.elements[0]
             $release = [ordered]@{code=$v.versionCode;name=$v.versionName;sha256=$hash} | ConvertTo-Json -Compress
-            $file = 'src-tauri/src/helper-debug.json'
+            $file = 'runtime/helper-debug.json'
             if (!(Test-Path $file) -or (Get-Content $file -Raw).Trim() -ne $release) {
                 Set-Content $file $release -Encoding ascii
             }
+            $env:QGENIE_DEBUG_HELPER_META = (Resolve-Path $file).Path
         }
     }
     Push-Location src-tauri
     try {
-        & cargo build @argsBuild
+        & cargo build --locked --bin qgenie @argsBuild
         if ($LASTEXITCODE) { throw 'Cargo build failed' }
     } finally { Pop-Location }
     New-Item -ItemType Directory -Force debug | Out-Null
@@ -46,4 +49,4 @@ try {
     $checks = Get-FileHash -LiteralPath $source,$dest -Algorithm MD5
     if ($checks[0].Hash -ne $checks[1].Hash) { throw 'Executable verification failed' }
     $checks | Format-Table -AutoSize
-} finally { Pop-Location }
+} finally { $env:QGENIE_DEBUG_HELPER_META = $previousMeta; Pop-Location }

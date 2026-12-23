@@ -4,7 +4,11 @@
 
 An Android device management and AI Agent workbench for Windows desktop and headless Linux x64 servers. Connect local emulators, USB physical devices, and wireless or remote ADB devices to mirror screens, send input, run multi-step Agent tasks, and replay execution history in one workspace.
 
-> **Pre-release Notice**: Qgenie is currently in pre-release preparation, and prebuilt download packages are not yet published. Please build and run from source using the instructions below. This repository contains no personal data, Android emulator engines, or system images.
+> **Pre-release Notice**: Qgenie is currently in pre-release preparation, and prebuilt download packages are not yet published. Please build and run from source using the instructions below.
+
+![Qgenie WebUI with sample devices](docs/assets/webui.png)
+
+[Windows desktop preview](docs/assets/desktop.png) · Screenshots use sample devices. Official plugins use Chinese.
 
 ## Features
 
@@ -12,7 +16,7 @@ An Android device management and AI Agent workbench for Windows desktop and head
 - **Low-Latency Screen Mirroring**: Built on scrcpy with keyboard and mouse control, host/UHID text input, clipboard sync, screenshot capture, and drag-and-drop file/APK transfer.
 - **Per-Device Agent Workbench**: Persistent sessions per device with editable multi-step task plans, action approval policies, live token/context telemetry, and step-by-step replay.
 - **Device Perception**: Uses an optional signed Perception Helper (`helper.apk`) with Android Accessibility for fast UI tree inspection, falling back to basic perception when disabled.
-- **Workshops, Plugins & Skills**: Extensible stage and tool runtime supporting built-in official plugins—including **App Workshop** (offline Kotlin View or Compose `/apk` generation, local Gradle compilation, signature checks, and device verification), **Test Workshop**, Theme Workshop, Performance Overlay, Mini ADB Terminal, and APK Hot-Install Watcher—alongside MCP servers and `SKILL.md` skills.
+- **Workshops, Plugins & Skills**: Extensible stage and tool runtime supporting built-in official plugins—including **App Workshop** (Kotlin Views or Compose `/apk` generation, local Gradle compilation, signature checks, and device verification), **Test Workshop**, Theme Workshop, Performance Overlay, Mini ADB Terminal, and APK Hot-Install Watcher—alongside MCP servers and `SKILL.md` skills.
 - **Adaptive Modes & Localization**: UI language automatically follows the system or browser locale on first launch (Simplified Chinese for Chinese locales, English otherwise) and offers a switchable **Standard Mode** and **Developer Mode**.
 
 ## Planned Distribution Packages
@@ -29,18 +33,18 @@ Prebuilt binaries are not yet available for download. Once released, Qgenie will
 
 **Prerequisites**:
 
-1. Windows x64 with Microsoft Edge WebView2 Runtime, Rust MSVC toolchain, Visual Studio C++ Build Tools, and Node.js.
-2. To build the Android Perception Helper (`helper.apk`) from source, install JDK 17 and Android SDK Platform 36 with required Gradle dependencies, and set `sdk.dir` in `helper/local.properties`.
+1. Windows x64 with Microsoft Edge WebView2 Runtime, Rust 1.88+ MSVC toolchain, Visual Studio C++ Build Tools, and Node.js.
+2. To build the Android Perception Helper (`helper.apk`) from source, install JDK 17 and Android SDK Platform 36 with required Gradle dependencies, and set `JAVA_HOME` and `ANDROID_HOME`. You can also specify `sdk.dir` in `helper/local.properties`.
 
 **Build and Launch**:
 
-1. Run `run.bat` from the repository root. The script builds the desktop binary and prepares missing Node runtime or helper APK artifacts. Subsequent launches can also open `Qgenie-debug.exe` directly.
+1. Run `.\run.bat` in PowerShell from the repository root. The script builds the desktop binary and prepares missing Node runtime or helper APK artifacts. Subsequent launches can also open `Qgenie-debug.exe` directly.
 2. USB and remote devices only require ADB (you can point to an existing SDK in **Settings → Components & Paths**). To run local emulators, fetch the image catalog in **Emulator & System Images** or click **Download & Manage** when creating an instance to install the emulator engine, ADB, and an AOSP or Google APIs system image on demand.
 3. App Workshop's standalone APK build toolchain is optional and can be prepared on demand under **Extensions → App Workshop** only when `/apk` generation is needed (see [Storage & Migration](docs/存储与迁移.md)).
 
 ### Linux x64 Headless WebUI Server
 
-Run as a regular non-root user on x86-64 GNU/Linux. Prepare Linux `adb` (placed at `<home>/runtime/android/platform-tools/adb` or available in `PATH`) for device connections and Node.js for the plugin runtime.
+Run as a regular non-root user on x86-64 GNU/Linux. Install Rust 1.88+ and system build tools. Prepare Linux `adb` (placed at `<home>/runtime/android/platform-tools/adb` or available in `PATH`) for device connections and Node.js for the plugin runtime.
 
 Build `qgenie-server` from the repository root and start it with a dedicated data directory:
 

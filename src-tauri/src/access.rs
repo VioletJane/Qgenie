@@ -223,7 +223,7 @@ pub fn release() -> &'static Release {
         #[cfg(release_bundle)]
         let meta=include_str!(concat!(env!("OUT_DIR"),"/helper-release.json"));
         #[cfg(not(release_bundle))]
-        let meta=include_str!("helper-debug.json");
+        let meta=include_str!(concat!(env!("OUT_DIR"),"/helper-debug.json"));
         serde_json::from_str(meta).expect("helper metadata")
     })
 }

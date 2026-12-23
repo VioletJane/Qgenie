@@ -3,6 +3,12 @@ fn main() {
     use sha2::{Digest, Sha256};
     use std::io::Write;
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    if std::env::var("QGENIE_RELEASE_BUNDLE").as_deref()!=Ok("1") {
+        println!("cargo:rerun-if-env-changed=QGENIE_DEBUG_HELPER_META");
+        let meta = std::env::var("QGENIE_DEBUG_HELPER_META").unwrap_or_else(|_| "src/helper-debug.json".into());
+        println!("cargo:rerun-if-changed={meta}");
+        std::fs::copy(meta, out.join("helper-debug.json")).expect("Debug Helper metadata");
+    }
     // Only release builds explicitly opt in. Never include untracked local plugin data.
     println!("cargo:rerun-if-env-changed=QGENIE_RELEASE_BUNDLE");
     println!("cargo:rustc-check-cfg=cfg(release_bundle)");

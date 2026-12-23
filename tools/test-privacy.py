@@ -11,8 +11,8 @@ with tempfile.TemporaryDirectory() as tmp:
     def git(*args):
         subprocess.run(["git", *args], cwd=root, check=True, stdout=subprocess.DEVNULL)
 
-    def check():
-        return subprocess.run([sys.executable, "-B", str(script)], cwd=root,
+    def check(*args):
+        return subprocess.run([sys.executable, "-B", str(script), *args], cwd=root,
                               capture_output=True, text=True)
 
     git("init", "-q")
@@ -36,4 +36,10 @@ with tempfile.TemporaryDirectory() as tmp:
     result = check()
     assert result.returncode != 0 and secret not in result.stdout + result.stderr
     assert all(name in result.stdout for name in files)
+    git("-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture")
+    git("rm", "-q", "--cached", "-rf", "--", *files)
+    git("-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "remove")
+    assert check().returncode == 0
+    result = check("--history")
+    assert result.returncode != 0 and "token.txt" in result.stdout and secret not in result.stdout + result.stderr
     print("Private paths, secrets, redacted output and staging isolation OK")
