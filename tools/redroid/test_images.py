@@ -139,16 +139,26 @@ class ImagesTests(unittest.TestCase):
         spam = b"".join(
             f"layer{i % 5}: Downloading [===> ] {i}KB/99999KB\r".encode() for i in range(6000)
         ) + b"layer0: Pull complete\n"
-        with mock.patch.object(images, "SOURCE_PULL_TIMEOUT", 0.03), \
-             mock.patch.object(images, "TOTAL_PULL_TIMEOUT", 0.5):
+        # Fire only the mirror timer. Parsing 6000 lines must not race a wall clock.
+        mirror = FakePopen([b"layer0: Pulling fs layer\n"], hang_sec=2.0)
+        def timer(seconds, callback, args):
+            self.assertGreater(seconds, 0)
+            self.assertLessEqual(seconds, images.SOURCE_PULL_TIMEOUT)
+            handle = mock.Mock()
+            if self.popen_calls[-1][-1] == MIRROR_REF:
+                handle.start.side_effect = lambda: callback(*args)
+            return handle
+
+        with mock.patch.object(images.threading, "Timer", side_effect=timer):
             self._set_popen(lambda c, _k: (
-                FakePopen([b"layer0: Pulling fs layer\n"], hang_sec=2.0)
+                mirror
                 if c[-1] == MIRROR_REF
                 else FakePopen([spam], rc=0)
             ))
             self._set_run(lambda c, _k: _inspect_ok(OFFICIAL_REF) if c[-1] == OFFICIAL_REF else _cp(1, stderr="No such image"))
             self.assertEqual(images.pull("android12", events.append), {})
 
+        self.assertTrue(mirror._killed.is_set())
         self.assertEqual([c[-1] for c in self.popen_calls], [MIRROR_REF, OFFICIAL_REF])
         self.assertTrue(any("超时" in e and "官方" in e for e in events), events)
         self.assertIn("layer0: Pull complete", events)
