@@ -17,6 +17,9 @@ jobs:
         os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,29 +29,37 @@ jobs:
         with:
           python-version: '3.12'
       - name: Check tracked release inputs
-        shell: bash
         run: |
-          set -eu
           python -B tools/test-privacy.py
           python -B tools/check-privacy.py
-      - name: Service tests and isolated startup
-        shell: bash
+      - name: ReDroid management tests (mock Docker)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: python3 -B -m unittest discover -s tools/redroid
+      - name: Service tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features server --lib
+      - name: Build and smoke test isolated service
+        if: ${{ !cancelled() }}
         run: |
-          set -eu
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features server --lib
           cargo build --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features server --bin qgenie-server
           node tools/server-smoke.mjs "src-tauri/target/debug/qgenie-server${{ runner.os == 'Windows' && '.exe' || '' }}"
-      - name: Desktop tests and plugin lifecycle
-        if: runner.os == 'Windows'
-        shell: bash
+      - name: Desktop tests
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build desktop and test plugin lifecycle
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        env:
+          QG_TEST_REPORT: ${{ runner.temp }}/desktop-report
         run: |
-          set -eu
-          cargo test --locked --manifest-path src-tauri/Cargo.toml
           cargo build --locked --manifest-path src-tauri/Cargo.toml --bin qgenie
           node tools/plugin-e2e.mjs --exe src-tauri/target/debug/qgenie.exe --runs 2
-      - name: ReDroid management tests (mock Docker)
-        if: runner.os == 'Linux'
-        run: python3 -B -m unittest discover -s tools/redroid
+      - uses: actions/upload-artifact@v4
+        if: failure() && runner.os == 'Windows'
+        with:
+          name: desktop-diagnostics
+          path: ${{ runner.temp }}/desktop-report
+          if-no-files-found: ignore
+          retention-days: 5
   browser:
     runs-on: windows-latest
     timeout-minutes: 25
@@ -58,8 +69,33 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-save --ignore-scripts --no-package-lock playwright-core@1.51.1
-      - shell: bash
+      - name: Syntax and browser tests
+        shell: bash
+        env:
+          QG_TEST_REPORT: ${{ runner.temp }}/browser-report
         run: |
-          set -eu
-          for file in src/*.js tools/*-test.*; do node --check "$file"; done
-          for file in tools/*-test.*; do node "$file"; done
+          mkdir -p "$QG_TEST_REPORT"
+          failed=0
+          for file in src/*.js tools/*-test.*; do
+            node --check "$file" || failed=1
+          done
+          for file in tools/*-test.*; do
+            echo "::group::$file"
+            if node "$file" 2>&1 | tee "$QG_TEST_REPORT/$(basename "$file").log"; then
+              result=PASS
+            else
+              result=FAIL
+              failed=1
+              echo "::error file=$file::Browser regression failed"
+            fi
+            echo "::endgroup::"
+            echo "- $result $file" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-diagnostics
+          path: ${{ runner.temp }}/browser-report
+          if-no-files-found: ignore
+          retention-days: 5

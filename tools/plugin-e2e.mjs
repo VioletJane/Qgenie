@@ -37,7 +37,11 @@ if (!fs.existsSync(EXE)) {
   process.exit(2);
 }
 
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'qgenie-e2e-'));
+const report = process.env.QG_TEST_REPORT;
+// Keep the app profile separate from both the user profile and uploaded diagnostics.
+const TMP = fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP || os.tmpdir()), 'qgenie-e2e-'));
+for (const dir of ['data/config','data/webview','instances','images'])
+  fs.mkdirSync(path.join(TMP,dir),{recursive:true});
 const logFile = path.join(TMP, 'qgenie.log');
 const out = fs.openSync(logFile, 'w');
 console.log('临时 QGENIE_HOME：' + TMP);
@@ -67,7 +71,7 @@ const child = spawn(EXE, [], {
   env: {
     ...process.env,
     QGENIE_HOME: TMP,
-    WEBVIEW2_USER_DATA_FOLDER: path.join(TMP,'webview'),
+    WEBVIEW2_USER_DATA_FOLDER: path.join(TMP,'data','webview'),
     QGENIE_SESSIONS_DIR: sessions,
     // 插件运行时就是当前这个 node：不依赖用户在 PATH 里装没装
     QGENIE_NODE: process.execPath,
@@ -76,6 +80,7 @@ const child = spawn(EXE, [], {
   stdio: ['ignore', out, out],
 });
 let appExit = null;
+let desktop;
 child.on('exit', (code) => { appExit = code; });
 
 function stopApp() {
@@ -87,19 +92,32 @@ function stopApp() {
 
 function cleanup(code) {
   stopApp();
+  if (code) {
+    try {
+      const tail = fs.readFileSync(logFile,'utf8').slice(-8192)
+        .replace(/(bearer\s+|(?:token|password|secret)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,'$1[hidden]');
+      console.error('Desktop process log:', tail || '(empty)');
+      if (report) {
+        fs.mkdirSync(report,{recursive:true});
+        fs.writeFileSync(path.join(report,'startup.log'), 'exit='+appExit+'\n'+tail);
+      }
+    } catch (e) { console.error('Cannot save startup log:',e.message); }
+  }
   try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (e) {}
   process.exit(code);
 }
 
 async function waitForPage(timeoutMs = 25000) {
   const deadline = Date.now() + timeoutMs;
+  let status = 'CDP unavailable';
   while (Date.now() < deadline) {
     if (appExit !== null) {
       throw new Error('实例提前退出（exit ' + appExit + '）。'
         + '常见原因：另一个 Qgenie 正在运行，WebView2 数据目录被占用。日志：' + logFile);
     }
     try {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
+      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`,{signal:AbortSignal.timeout(1500)})).json();
+      status = 'CDP connected, targets: '+list.map(t=>t.type).join(',');
       // Avoid attaching to the transient splash WebView.
       const page = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl &&
         /^https?:\/\/tauri\.localhost\/(?:index\.html)?(?:[?#].*)?$/.test(t.url));
@@ -107,7 +125,7 @@ async function waitForPage(timeoutMs = 25000) {
     } catch (e) { /* 还没起来 */ }
     await new Promise((r) => setTimeout(r, bench?25:250));
   }
-  throw new Error('等不到 WebView 的调试端口；看日志：' + logFile);
+  throw new Error('WebView 启动超时：' + status);
 }
 
 class Cdp {
@@ -305,6 +323,7 @@ async function cycle(cdp, i) {
   try {
     const page = await waitForPage();
     const cdp = await Cdp.connect(page.webSocketDebuggerUrl);
+    if (report) desktop = cdp;
     // 确认页面里的宿主 API 已就绪，避免第一轮撞上初始化。
     // 官方全局 API 不一定开（main.js 就有内部 IPC 回退），两条都认。
     let ipc = false;
@@ -358,7 +377,15 @@ async function cycle(cdp, i) {
     cleanup(0);
   } catch (e) {
     console.error('FAIL：' + (e && e.message ? e.message : e));
-    console.error('实例日志：' + logFile);
+    if (desktop) {
+      try {
+        const shot = await Promise.race([desktop.send('Page.captureScreenshot'), new Promise(resolve=>setTimeout(resolve,2000))]);
+        if (shot?.result?.data) {
+          fs.mkdirSync(report,{recursive:true});
+          fs.writeFileSync(path.join(report,'desktop.png'),shot.result.data,'base64');
+        }
+      } catch (err) { console.error('Screenshot unavailable:',err.message); }
+    }
     cleanup(1);
   }
 })();

@@ -1117,10 +1117,8 @@ fn handle_http_conn(app: AppHandle, stream: TcpStream, stop: Arc<AtomicBool>) {
 }
 
 fn sanitize_upload_name(raw: &str) -> String {
-    let base = Path::new(raw)
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "upload.bin".to_string());
+    // 浏览器所在平台与服务端不一定相同。
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or_default();
     let cleaned: String = base
         .chars()
         .map(|c| {
@@ -1131,7 +1129,7 @@ fn sanitize_upload_name(raw: &str) -> String {
             }
         })
         .collect();
-    let trimmed = cleaned.trim_matches('.').trim();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
     if trimmed.is_empty() {
         "upload.bin".to_string()
     } else {
@@ -1621,6 +1619,9 @@ mod tests {
         assert_eq!(sanitize_upload_name("../../evil.apk"), "evil.apk");
         assert_eq!(sanitize_upload_name("C:\\dir\\demo:1.apk"), "demo_1.apk");
         assert_eq!(sanitize_upload_name("..."), "upload.bin");
+        assert_eq!(sanitize_upload_name(r"..\dir/子目录\记录.apk"), "记录.apk");
+        assert_eq!(sanitize_upload_name(r"dir\ .. "), "upload.bin");
+        assert_eq!(sanitize_upload_name("dir/"), "upload.bin");
     }
 
     #[test]

@@ -726,7 +726,8 @@ fn def_gpu() -> String {
 }
 
 fn sysdir_for_parts(api: &str, tag: &str, abi: &str) -> String {
-    format!("system-images\\android-{api}\\{tag}\\{abi}\\")
+    let sep = std::path::MAIN_SEPARATOR;
+    format!("system-images{sep}android-{api}{sep}{tag}{sep}{abi}{sep}")
 }
 
 /// 实例名合法性：只用字母数字和 . _ -，避免路径注入。

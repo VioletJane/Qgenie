@@ -4004,7 +4004,10 @@ fn resolve_open_target(raw: &str) -> Result<std::path::PathBuf, String> {
         workspace_rel = true;
     } else if low.starts_with("file://") {
         let rest = &s["file://".len()..];
-        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+        let rest = rest.strip_prefix("localhost").filter(|s| s.starts_with('/')).unwrap_or(rest);
+        if !rest.starts_with('/') && rest.as_bytes().get(1) != Some(&b':') {
+            return Err("仅支持本机文件链接".into());
+        }
         let decoded = percent_decode_path(rest);
         // Windows `file:///C:/foo` -> 去掉盘符前多余的斜杠
         let trimmed = decoded.trim_start_matches('/');
@@ -4012,6 +4015,9 @@ fn resolve_open_target(raw: &str) -> Result<std::path::PathBuf, String> {
             && trimmed.as_bytes()[0].is_ascii_alphabetic()
             && trimmed.as_bytes()[1] == b':';
         if has_win_drive {
+            if !cfg!(windows) {
+                return Err("当前系统不支持 Windows 盘符链接".into());
+            }
             s = trimmed.to_string();
         } else if cfg!(windows) {
             // `file:///spill/r1c1.log` 这类不带盘符的路径按工作区相对路径解析
@@ -8610,13 +8616,22 @@ mod settings_ui_tests {
         let prompt = crate::runner::build_system_prompt(None);
 
         // 1) open_path 目标解析（file:/// 盘符、URL 编码中文与空格、行号锚点、工作区相对路径、禁止 .. 穿越）
-        let p1 = crate::resolve_open_target("file:///C:/Users/test/My%20App/%E6%97%A5%E5%BF%97.log#L10-L20")
+        let root = if cfg!(windows) { "file:///C:/Users/test" } else { "file:///tmp" };
+        let p1 = crate::resolve_open_target(&format!("{root}/My%20App/%E6%97%A5%E5%BF%97.log#L10-L20"))
             .expect("应正确解析带编码与锚点的 file:/// URI");
+        assert!(p1.is_absolute());
+        assert_eq!(crate::resolve_open_target(&root.replace("file:///", "file://localhost/")).unwrap(), p1.parent().unwrap().parent().unwrap());
+        assert!(crate::resolve_open_target("file://remote/share/a").is_err());
+        assert!(crate::resolve_open_target(&format!("{root}/%2e%2e/a")).is_err());
+        #[cfg(not(windows))]
+        assert!(crate::resolve_open_target("file:///C:/Users/test/a").is_err());
         assert!(p1.to_string_lossy().contains("My App"));
         assert!(p1.to_string_lossy().ends_with("日志.log"));
 
         let p2 = crate::resolve_open_target("file:///spill/r1c1_logs.log")
-            .expect("应将不带盘符的 file:/// 路径解析到工作区");
+            .expect("应识别不带盘符的 file:/// 路径");
+        #[cfg(not(windows))]
+        assert_eq!(p2, std::path::Path::new("/spill/r1c1_logs.log"));
         assert!(p2.to_string_lossy().ends_with("r1c1_logs.log"));
 
         assert!(

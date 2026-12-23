@@ -233,7 +233,12 @@ pub fn external_dir(sdk: &SdkPaths, name: &str) -> Result<Option<PathBuf>, Strin
     let Some(path) = cfg_value(sdk, name, "image.sysdir.1") else {
         return Ok(None);
     };
-    let dir = PathBuf::from(path);
+    // Older AVDs store a Windows-style SDK-relative path even on Unix.
+    let dir = if path.starts_with("system-images\\") || path.starts_with("system-images/") {
+        PathBuf::from(path.replace('\\', "/"))
+    } else {
+        PathBuf::from(path)
+    };
     if let Ok(rel) = dir.strip_prefix("system-images") {
         if rel.components().count()!=3 || !rel.components().all(|c|matches!(c,std::path::Component::Normal(_))){
             return Err("实例的镜像路径无效".into());
@@ -314,6 +319,15 @@ mod tests {
         super::super::refresh_index(&sdk, &name).unwrap();
         assert!(fs::read_to_string(&file).unwrap().contains(&sdk.avd_home));
         assert_eq!(external_dir(&sdk, &name).unwrap().unwrap(), dir);
+        let config = Path::new(&sdk.avd_home).join(format!("{name}.avd/config.ini"));
+        let original = fs::read_to_string(&config).unwrap();
+        let image = cfg_value(&sdk, &name, "image.sysdir.1").unwrap();
+        for alt in [r"system-images\android-35\default\x86_64\", "system-images/android-35/default/x86_64/"] {
+            fs::write(&config, original.replace(&image, alt)).unwrap();
+            assert_eq!(external_dir(&sdk, &name).unwrap(), Some(dir.clone()));
+        }
+        fs::write(&config, original.replace(&image, r"system-images\..\default\x86_64")).unwrap();
+        assert!(external_dir(&sdk, &name).is_err());
         fs::write(&file, "path=old/other.avd\n").unwrap();
         assert!(super::super::refresh_index(&sdk, &name).is_err());
         fs::remove_dir_all(base).unwrap();

@@ -16,7 +16,7 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
 (async () => {
   const browser = await chromium.launch({channel:'chrome', headless:true});
   try {
-    const p = await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:880}});
+    const p = await browser.newPage({locale:'zh-CN',reducedMotion:'no-preference',viewport:{width:1440,height:880}});
     const errors = [];
     p.on('pageerror', e => errors.push(e.message));
     p.setDefaultTimeout(4500);
@@ -48,6 +48,8 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
           if (args.method === 'fish.position') {
             fish.position = args.params;
             fish.position_version++;
+            events.push(args.method);
+            return {version:fish.position_version};
           }
           if (args.method === 'fish.pet') fish.bubble = '咕噜咕噜…被摸头好安心呀。';
           if (args.method === 'perf.sample') return {online:false,prefs:{}};
@@ -143,6 +145,8 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
     assert.deepEqual(await actions(),[],'演出不发送设备点击或保存位置');
     await drag(center(await hit.boundingBox()),c);
     assert.deepEqual(await actions(),['fish.position']);
+    // Keep the pointer target fixed across slow menu interactions on CI.
+    await frame().evaluate(()=>{nextWanderAt=Infinity;});
     assert.equal(await at(c),'surf-hit');
     const r=await hit.boundingBox();
     assert.equal(await at([r.x+2,r.y+2]),'screenCanvas');
@@ -193,9 +197,12 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
     await right(c);
     await choose('摸摸头');
     assert.deepEqual(await actions(),['fish.pet']);
+    await menu.waitFor({state:'hidden'});
+    await p.waitForFunction(([x,y])=>document.elementFromPoint(x,y)?.classList.contains('surf-hit'),c);
     // 取消拖动必须回到原位，不计为摸头或保存位置。
     await p.mouse.move(...c);
     await p.mouse.down();
+    await frame().waitForFunction(()=>!!grab);
     await p.mouse.move(c[0]+55,c[1]+35,{steps:4});
     await frame().waitForFunction(()=>$('actor').classList.contains('anim-lift') && Math.abs(angle)>1);
     await hit.evaluate(el=>el.dispatchEvent(new PointerEvent('pointercancel',{pointerId:1})));
@@ -303,5 +310,14 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
     assert.equal(await hit.count(),0);
     assert.deepEqual(errors,[]);
     console.log('全舞台漫游、单击摸头、透明区透传、拖动防误触、位置恢复、缩放、浮窗共存、右键菜单分派、键盘操作、设置显隐同步及卸载通过');
+  } catch (error) {
+    const page = browser.contexts()[0]?.pages()[0];
+    const overlay = page?.frames().find(f=>f.url().includes('/big-fat-fish/overlay.html'));
+    if (overlay) console.error('Fish state:',await overlay.evaluate(()=>({
+      moving:grab?.moving, angle, quiet:quiet(), animation:$('actor').className
+    })).catch(()=>null));
+    if (page && process.env.QG_TEST_REPORT)
+      await page.screenshot({path:require('node:path').join(process.env.QG_TEST_REPORT,'fish.png'),timeout:3000}).catch(console.error);
+    throw error;
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
