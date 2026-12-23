@@ -4,6 +4,8 @@ const path=require('node:path');
 
 (async()=>{
   const {collect}=await import('./market-index.mjs');
+  assert.deepEqual(await collect(async()=>({items:[],total_count:0}),true),[]);
+  await assert.rejects(collect(async()=>({items:[{}],total_count:1}),true),/No valid releases/);
   const repo={full_name:'demo/timer',id:42,topics:['qgenie-plugin'],stargazers_count:170};
   const manifest={id:'demo.timer',name:'专注时钟',version:'1.2.0',description:'专注计时与休息提醒'};
   const release={tag_name:'v1.2.0',published_at:'2026-01-01',assets:[{name:'plugin.zip'},{name:'manifest.json'}]};

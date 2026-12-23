@@ -18,11 +18,12 @@ async function request(url,limit=4*1024*1024) {
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 
-export async function collect(get=request) {
+export async function collect(get=request, requireValid=false) {
   const rows=new Map();
   for(let page=1;page<=10;page++){
     const data=await get('https://api.github.com/search/repositories?q=topic:qgenie-plugin+archived:false&sort=stars&per_page=100&page='+page);
     if(!data?.items || data.incomplete_results)throw Error('Incomplete GitHub search');
+    if(page===1 && Array.isArray(data.items) && !data.items.length && data.total_count===0)return [];
     for(const r of data.items){
       const repo=r.full_name;
       if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||r.private||r.archived||r.disabled||!r.topics?.includes('qgenie-plugin'))continue;
@@ -49,12 +50,16 @@ export async function collect(get=request) {
     if(data.items.length<100)break;
     if(page<10)await new Promise(resolve=>setTimeout(resolve,2200));
   }
+  if(requireValid && !rows.size)throw Error('No valid releases; keeping previous index');
   return [...rows.values()];
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const rows=await collect();
-  if(!rows.length)throw Error('No valid releases; keeping previous index');
+  const rows=await collect(request,true);
+  if(!rows.length){
+    console.log('No public plugin repositories yet; keeping previous index');
+    process.exit(0);
+  }
   const data=JSON.stringify(rows);
   if(Buffer.byteLength(data)>4194304)throw Error('Index too large');
   await writeFile(process.argv[2]||'market.json',data);

@@ -67,6 +67,12 @@ const path=require('node:path');
     await reload;
     assert(installed);
     assert.equal(calls.filter(x=>x.cmd==='software_update').length,2);
+    await page.evaluate(()=>localStorage.removeItem('updateChannel'));
+    await show();
+    assert.equal(await page.inputValue('#updateChannel'),'preview');
+    await page.evaluate(()=>localStorage.setItem('updateChannel','stable'));
+    await show();
+    assert.equal(await page.inputValue('#updateChannel'),'stable');
     assert.deepEqual(errors,[]);
     console.log('update: blank repository, manual refresh, channel, approval, failure and reconnect OK');
   } finally {await browser.close();}

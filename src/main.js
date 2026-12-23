@@ -4039,6 +4039,9 @@ async function checkEnv() {
     const env = await invoke('env_info');
     envFailed = !env;
     ENV_INFO = env || null;      // 设置面板的路径显示要用，先存着
+    if (env?.version && !localStorage.getItem('updateChannel')) {
+      $('updateChannel').value=env.version.includes('-')?'preview':'stable';
+    }
     if (env && env.ok) {
       badge(CHANNEL + ' · SDK ' + env.root, 'ok');
       // 底部改成「N 个实例 · 加速器」，SDK 路径只在 title 里留作参考
