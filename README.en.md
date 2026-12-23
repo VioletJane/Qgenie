@@ -1,23 +1,54 @@
-[简体中文](README.md)
+<p align="center"><img src="src/logo.png" width="80" alt="Qgenie"></p>
 
-# Qgenie
+<h1 align="center">Qgenie</h1>
 
-An Android device management and AI Agent workbench for Windows desktop and headless Linux x64 servers. Connect local emulators, USB physical devices, and wireless or remote ADB devices to mirror screens, send input, run multi-step Agent tasks, and replay execution history in one workspace.
+<p align="center"><strong>Your Android workbench</strong><br>Control a phone from your computer, give an AI agent a task, or build and test an Android app together.</p>
 
-> **Pre-release Notice**: Qgenie is currently in pre-release preparation, and prebuilt download packages are not yet published. Please build and run from source using the instructions below.
+<p align="center"><a href="README.md">简体中文</a> · <a href="#quick-start-from-source">Build from source</a> · <a href="#documentation">Guides</a></p>
 
-![Qgenie WebUI with sample devices](docs/assets/webui.png)
+**Pre-release** · Installers are not available yet.
 
-[Windows desktop preview](docs/assets/desktop.png) · Screenshots use sample devices. Official plugins use Chinese.
+![Pixel Island running on an Android emulator next to the Agent's APK delivery in Qgenie](docs/assets/island.png)
 
-## Features
+<p align="center">Windows desktop · <a href="docs/assets/linux.png">Linux WebUI in action</a> · <a href="docs/assets/webui.png">English UI preview</a></p>
 
-- **Unified Device Management**: Manage local Windows AVD emulators and snapshots, Linux ReDroid container slots, USB physical phones, and remote ADB endpoints.
-- **Low-Latency Screen Mirroring**: Built on scrcpy with keyboard and mouse control, host/UHID text input, clipboard sync, screenshot capture, and drag-and-drop file/APK transfer.
-- **Per-Device Agent Workbench**: Persistent sessions per device with editable multi-step task plans, action approval policies, live token/context telemetry, and step-by-step replay.
-- **Device Perception**: Uses an optional signed Perception Helper (`helper.apk`) with Android Accessibility for fast UI tree inspection, falling back to basic perception when disabled.
-- **Workshops, Plugins & Skills**: Extensible stage and tool runtime supporting built-in official plugins—including **App Workshop** (Kotlin Views or Compose `/apk` generation, local Gradle compilation, signature checks, and device verification), **Test Workshop**, Theme Workshop, Performance Overlay, Mini ADB Terminal, and APK Hot-Install Watcher—alongside MCP servers and `SKILL.md` skills.
-- **Adaptive Modes & Localization**: UI language automatically follows the system or browser locale on first launch (Simplified Chinese for Chinese locales, English otherwise) and offers a switchable **Standard Mode** and **Developer Mode**.
+## Connect a device
+
+Mirror a USB phone, remote ADB device, or emulator. Use your mouse and keyboard, share the clipboard, capture screenshots, and transfer files. Mirroring a phone requires neither an emulator image nor an AI model.
+
+Once you configure a model, choose a device and try this request.
+
+> Open Settings and find the Android version. Don't change anything.
+
+Watch the agent navigate, review approval requests, and replay the steps later. Each device keeps its own conversation.
+
+## From a focus timer to a tiny island
+
+> Build a pixel-art focus timer. Earn coins as you focus, then spend them on a cherry tree and a windmill to grow your island.
+
+We used **App Workshop** to build Pixel Island, install its APK on an emulator, and verify the installed build. Here’s the same island by day, at sunset, and on a rainy night.
+
+<p align="center">
+  <img src="docs/assets/day.png" width="31%" alt="Windmill and cherry tree by day">
+  <img src="docs/assets/dusk.png" width="31%" alt="The pier at sunset">
+  <img src="docs/assets/night.png" width="31%" alt="The lighthouse on a rainy night">
+</p>
+
+Does the tree stay where you planted it after a restart? Does the timer award coins? **Test Workshop** records the expected outcome, actual behavior, and evidence for each build. All nine checks in this demo passed.
+
+![Pixel Island test report with the first launch check expanded](docs/assets/report.png)
+
+## A little company
+
+<img align="right" src="docs/assets/fish.png" width="180" alt="The desktop companion reacts to being picked up">
+
+Pick up **大肥鱼**, the companion who lives beside your mirrored screen. Let her explore and see what she writes in her journal.
+
+Enable Performance Overlay to track frame rate and memory, customize colors with Theme Workshop, or connect your own tools using [plugins](docs/插件作者指南.md), skills, and MCP.
+
+The interface follows your system or browser language. You can switch between English and Simplified Chinese. Official plugins are in Chinese.
+
+<br clear="all">
 
 ## Planned Distribution Packages
 
@@ -28,6 +59,9 @@ Prebuilt binaries are not yet available for download. Once released, Qgenie will
 - **`Qgenie-linux-x64.tar.gz` (Linux x64 Headless Server)**: Headless WebUI server sharing the same Rust core, frontend, Agent, device, and plugin runtime as the desktop app (bundles `qgenie-server`, `runtime/helper.apk`, systemd units, and optional ReDroid scripts; no Tauri or WebView dependency).
 
 ## Quick Start from Source
+
+<details>
+<summary>Windows and Linux prerequisites and commands</summary>
 
 ### Windows x64 Desktop (`run.bat`)
 
@@ -58,6 +92,8 @@ cd src-tauri/target/release
 - **LAN & Security Boundaries**: LAN listening requires setting `QGENIE_WEB_TOKEN` (24–128 non-whitespace ASCII characters) and passing `--lan` explicitly. Because the built-in server speaks plain HTTP and grants device and Agent control to authenticated sessions, never expose it directly to the public internet.
 
 For systemd deployment, optional ReDroid container management, and server-side App Workshop setup, see [Headless Linux WebUI Server](docs/Linux服务.md).
+
+</details>
 
 ## Documentation
 

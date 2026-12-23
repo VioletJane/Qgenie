@@ -2,22 +2,53 @@
 
 <h1 align="center">Qgenie</h1>
 
-<p align="center">在一个窗口里连接 Android 设备、控制屏幕，并让 AI 助手执行任务。</p>
+<p align="center"><strong>你的 Android 工作台</strong><br>用键鼠操作手机，让 AI 助手执行任务，或一起开发和测试 Android 应用。</p>
 
 <p align="center"><a href="README.en.md">English</a> · <a href="docs/使用指南.md">使用指南</a> · <a href="docs/Linux服务.md">Linux 部署</a> · <a href="docs/公测反馈.md">问题反馈</a></p>
 
-**公测准备中** · 尚未发布安装包。开发者可[从源码启动](#从源码启动)。只想使用软件的朋友，建议等首个公测包。
+**公测准备中** · 暂无安装包，可[从源码启动](#从源码启动)。
 
-![Windows 工作台，左侧选择实例，中间投屏，右侧与助手对话](docs/assets/desktop.png)
+![Windows 实拍，左侧选择实例，中间运行《像素小岛》，右侧是 Agent 的 APK 交付结果](docs/assets/island.png)
 
-*Windows 桌面界面，使用示例实例展示。另见 [Linux WebUI 英文界面](docs/assets/webui.png)。*
+<p align="center">Windows 桌面实拍 · <a href="docs/assets/linux.png">Linux WebUI 实拍</a> · <a href="docs/assets/webui.png">英文界面预览</a></p>
 
-## 可以用它做什么
+## 先连上一台设备
 
-- **连接和控制手机**　连接 USB 真机或远程 ADB，使用键鼠输入、共享剪贴板、截图和传文件。只连真机时，无需下载模拟器镜像。
-- **让助手操作设备**　选中设备，配置模型，试着说「打开系统设置，找到 Android 版本，只查看，不改动」。可以检查操作步骤、审批请求和历史回放。
-- **开发与测试 APK**　启用应用工坊，描述想做的应用，例如「做一个本地计数器，只生成 APK，不安装」。测试工坊可以按版本记录用例、证据和缺陷。
-- **按需扩展**　用插件、技能和 MCP 接入其他工具。界面默认跟随系统或浏览器，可在设置里切换中英文。官方插件保留中文。
+连接 USB 真机、远程 ADB 设备或模拟器，就能在电脑上滑动、打字、截图和传文件。只用真机投屏，无需下载模拟器镜像，也不用配置模型。
+
+配置模型后，选中设备，在右侧输入一句话试试。
+
+> 打开系统设置，找到 Android 版本，只查看，不修改任何设置。
+
+你可以看着助手在屏幕上操作，检查需要批准的请求，完成后回放步骤。每台设备有自己的会话。
+
+## 从一个想法到一座小岛
+
+> 做一个像素风的专注计时器。每专注一段时间就能赚金币，用它买一棵樱花树、一架风车，慢慢建起自己的小岛。
+
+这是我们用 **应用工坊** 实测的《像素小岛》。助手生成了 APK，安装到模拟器并核对版本。下面是同一个应用里的白天、黄昏和雨夜。
+
+<p align="center">
+  <img src="docs/assets/day.png" width="31%" alt="白天，海边的风车和樱花树">
+  <img src="docs/assets/dusk.png" width="31%" alt="黄昏，夕阳下的码头">
+  <img src="docs/assets/night.png" width="31%" alt="雨夜，灯塔亮起">
+</p>
+
+摆好的树重开后还在吗？专注倒计时结束，金币会到账吗？把同一版 APK 交给 **测试工坊**，就能按版本查看用例、预期、实际结果和证据。下图是这次演示的报告，9 项用例全部通过。
+
+![像素小岛测试报告，展开首次启动初始状态用例](docs/assets/report.png)
+
+## 工作台里还住着一条鱼
+
+<img align="right" src="docs/assets/fish.png" width="180" alt="大肥鱼被拖起时的反应">
+
+启用 **大肥鱼**，她会在投屏旁陪你。试着把她拎起来，或者让她出去「放风」，回来翻翻她写的手账。
+
+想看帧率和内存占用，可以开启 **性能悬浮窗**。喜欢自己配色，可以打开 **主题工坊**。还可以通过[插件](docs/插件作者指南.md)、技能和 MCP 接入自己的工具。
+
+界面默认跟随系统或浏览器语言，可手动切换中英文。官方插件保留中文。
+
+<br clear="all">
 
 ## 选哪个版本
 
@@ -30,6 +61,9 @@
 Windows 需要 WebView2，可在资源页按需下载 AVD 引擎和镜像。首次启动可选日常或开发模式，之后随时可以更改。
 
 ## 从源码启动
+
+<details>
+<summary>展开 Windows 和 Linux 的环境要求与启动命令</summary>
 
 在仓库根目录执行。首次构建需要下载依赖。普通投屏不需要配置 AI 模型。
 
@@ -52,6 +86,8 @@ cargo run --locked --manifest-path src-tauri/Cargo.toml --no-default-features --
 ```
 
 本机打开 `http://127.0.0.1:8765`，使用数据目录下 `data/config/webui.json` 中的令牌登录。远程访问、助手和容器配置请看 [Linux 服务指南](docs/Linux服务.md)。不要直接把控制端口暴露到公网。
+
+</details>
 
 ## 数据与权限
 
