@@ -6,7 +6,8 @@
  * 真的读写 plugins.json。单测里把这三样都 mock 掉，测的就只剩 mock 的假设。
  *
  * 做法：把 QGENIE_HOME 指到一个临时目录，起一个独立的 Qgenie 实例，
- * 用 CDP 在页面里调真实的 Tauri 命令。用户自己的插件目录和配置一个字节都不碰。
+ * 本地通过 CDP 调用真实 Tauri 命令。CI 使用 --test-page 从 Git 索引构建独立测试页，
+ * 要求 CARGO_TARGET_DIR 指向隔离目录。两种方式共用插件升级与生命周期断言。
  *
  * 用法：
  *   node tools/plugin-e2e.mjs                 # 默认 5 轮
@@ -18,9 +19,10 @@
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {createServer} from 'node:http';
 import process from 'node:process';
 
 const argv = process.argv.slice(2);
@@ -30,9 +32,10 @@ const arg = (name, fallback) => {
 };
 const RUNS = Number(arg('runs', '5'));
 const PORT = Number(arg('port', '0'));
+const embedded = argv.includes('--test-page');
 const EXE = path.resolve(arg('exe', 'Qgenie-debug.exe'));
 
-if (!fs.existsSync(EXE)) {
+if (!embedded && !fs.existsSync(EXE)) {
   console.error('找不到可执行文件：' + EXE + '\n先 cd src-tauri && cargo build，再复制到根目录');
   process.exit(2);
 }
@@ -45,9 +48,9 @@ for (const dir of ['data/config','data/webview','instances','images'])
 const logFile = path.join(TMP, 'qgenie.log');
 const out = fs.openSync(logFile, 'w');
 console.log('临时 QGENIE_HOME：' + TMP);
-console.log('实例：' + EXE + ' · CDP ' + PORT + ' · ' + RUNS + ' 轮');
+console.log((embedded ? '隔离测试页' : EXE + ' · CDP ' + (PORT || 'auto')) + ' · ' + RUNS + ' 轮');
 
-const draftId = 'draft-ab12-1';
+const draftId = embedded ? 'draft-'+randomBytes(8).toString('hex')+'-1' : 'draft-ab12-1';
 const work = path.join(TMP, 'data', 'agent', 'work');
 fs.mkdirSync(work, { recursive: true });
 fs.writeFileSync(path.join(work, 'apk-' + draftId + '.json'), JSON.stringify({
@@ -64,10 +67,11 @@ fs.writeFileSync(path.join(history,'current.jsonl'),[
 ].map(v=>JSON.stringify(v)).join('\n')+'\n');
 
 const bench=argv.includes('--bench');
+const driver = embedded ? await testPage() : null;
 const started=performance.now();
-const child = spawn(EXE, [], {
+const child = spawn(driver?.exe || EXE, [], {
   windowsHide:true,
-  cwd: path.dirname(EXE),
+  cwd: path.dirname(driver?.exe || EXE),
   env: {
     ...process.env,
     QGENIE_HOME: TMP,
@@ -75,8 +79,7 @@ const child = spawn(EXE, [], {
     QGENIE_SESSIONS_DIR: sessions,
     // 插件运行时就是当前这个 node：不依赖用户在 PATH 里装没装
     QGENIE_NODE: process.execPath,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + PORT +
-      (process.env.GITHUB_ACTIONS ? ' --disable-gpu --no-first-run' : ''),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: embedded ? '--disable-gpu' : '--remote-debugging-port=' + PORT,
   },
   stdio: ['ignore', out, out],
 });
@@ -166,9 +169,9 @@ class Cdp {
 }
 
 // 独立密钥 + 真实目录、进程与持久化配置，验证跨版本的整个交付路径。
-async function upgrade(cdp) {
+async function upgrade(client) {
   const id='com.example.signed', src=path.join(TMP,'source');
-  const inv=(name,args={id})=>cdp.eval('window.__TAURI_INTERNALS__.invoke('+JSON.stringify(name)+','+JSON.stringify(args)+')');
+  const inv=(name,args={id})=>embedded ? client.call({name,args}) : client.eval('window.__TAURI_INTERNALS__.invoke('+JSON.stringify(name)+','+JSON.stringify(args)+')');
   const install=async()=>{const {token}=await inv('plugin_install',{src});return inv('plugin_install',{src,confirm:token});};
   const {privateKey}=generateKeyPairSync('ed25519');
   const dir=path.join(TMP,'plugins',id);
@@ -234,8 +237,72 @@ async function upgrade(cdp) {
   console.log('PASS 签名、来源绑定、启动回滚、数据保留、权限增量与本地修改保护');
 }
 
-/// 一轮完整生命周期。所有断言在页面里做，失败时把步骤名带回来。
-async function cycle(cdp, i) {
+// Test-only frontend for runners where WebView2 has no debugging port.
+async function testPage() {
+  const target = process.env.CARGO_TARGET_DIR;
+  if (!target || !path.isAbsolute(target) || bench) throw Error('Use a dedicated absolute CARGO_TARGET_DIR for --test-page');
+  const checkout = path.join(TMP,'checkout');
+  execFileSync('git',['checkout-index','--all','--prefix='+checkout.replaceAll('\\','/')+'/'],{windowsHide:true});
+  const dir = path.join(checkout,'src');
+  const route = '/'+randomBytes(24).toString('hex');
+  let respond, pending;
+  const ready = new Promise((resolve,reject)=>{pending={resolve,reject};});
+  const server = createServer(async(req,res)=>{
+    if(req.method!=='POST' || req.url!==route || !pending ||
+        !/^https?:\/\/tauri\.localhost$/.test(req.headers.origin||'')) { console.error('Rejected unexpected test response'); return res.writeHead(403).end(); }
+    res.setHeader('Access-Control-Allow-Origin',req.headers.origin);
+    try {
+      let raw='';
+      req.setEncoding('utf8');
+      for await (const chunk of req) {
+        raw+=chunk;
+        if(raw.length>(4<<20)) throw Error('Unexpected test response size');
+      }
+      const msg=JSON.parse(raw);
+      const reply=pending;
+      pending=null;
+      respond=res;
+      if (msg.error!==undefined) reply.reject(Error(msg.error));
+      else reply.resolve(msg.value);
+    } catch (e) { console.error(e.message); res.writeHead(400).end(); }
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const url='http://127.0.0.1:'+server.address().port+route;
+  const cycles=Array.from({length:RUNS},(_,i)=>'()=>'+cycleScript(i)).join(',\n');
+  const script=`window.addEventListener('load',async()=>{
+    const invoke=(name,args)=>window.__TAURI_INTERNALS__.invoke(name,args);
+    if(!document.getElementById('cmdInput') ||
+       !(await invoke('workshop_list')).some(d=>d.id===${JSON.stringify(draftId)}))return;
+    const cycles=[${cycles}];
+    let result={value:true};
+    for (;;) {
+      const reply=await fetch(${JSON.stringify(url)},{method:'POST',body:JSON.stringify(result)});
+      if(!reply.ok)return;
+      const {name,args,cycle}=await reply.json();
+      try {
+        if(cycle!==undefined) result={value:await cycles[cycle]()};
+        else if(/^(plugins_list|plugin_(create_template|install|uninstall|set_enabled|rt_call|approval_preview|approve))$/.test(name))
+          result={value:await invoke(name,args)};
+        else throw Error('Unexpected test command');
+      } catch(e) {result={error:String(e)};}
+    }
+  });`;
+  fs.writeFileSync(path.join(dir,'test.js'),script);
+  fs.appendFileSync(path.join(dir,'index.html'),'<script src="test.js"></script>');
+  execFileSync('cargo',['build','--locked','--manifest-path','src-tauri/Cargo.toml','--bin','qgenie'],{
+    cwd:checkout,windowsHide:true,stdio:'inherit'
+  });
+  const exe=path.join(target,'debug','qgenie.exe');
+  console.log('Test page built:',exe);
+  setTimeout(()=>{console.error('Desktop test page timed out');cleanup(1);},120000).unref();
+  return {exe,ready,call:command=>new Promise((resolve,reject)=>{
+    pending={resolve,reject};
+    respond.end(JSON.stringify(command));
+  })};
+}
+
+// 一轮完整生命周期。所有断言在页面里做，失败时把步骤名带回来。
+function cycleScript(i) {
   const id = 'com.example.e2e' + i;
   const script = `(async () => {
     const invoke = (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke)
@@ -318,19 +385,22 @@ async function cycle(cdp, i) {
       return { ok: false, error: String((e && e.message) || e), steps: step };
     }
   })()`;
-  const r = await cdp.eval(script);
+  return script;
+}
+
+async function cycle(client, i) {
+  const r = embedded ? await client.call({cycle:i}) : await client.eval(cycleScript(i));
   if (!r || !r.ok) throw new Error(r ? r.error : '页面没有返回结果');
   return r.steps;
 }
 
 (async () => {
   try {
-    const page = await waitForPage();
-    const cdp = await Cdp.connect(page.webSocketDebuggerUrl);
-    if (report) desktop = cdp;
+    const cdp = driver || await Cdp.connect((await waitForPage()).webSocketDebuggerUrl);
+    if (report && !driver) desktop = cdp;
     // 确认页面里的宿主 API 已就绪，避免第一轮撞上初始化。
     // 官方全局 API 不一定开（main.js 就有内部 IPC 回退），两条都认。
-    let ipc = false;
+    let ipc = driver ? await driver.ready : false;
     for (let i = 0; i < 80 && !ipc; i++) {
       ipc = await cdp.eval("document.readyState === 'complete' && !!document.getElementById('cmdInput') && (!!(window.__TAURI__ && window.__TAURI__.core) || !!(window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke))");
       if (!ipc) await new Promise((r) => setTimeout(r, 100));

@@ -304,7 +304,14 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
     assert.equal(await hit.count(),0,'隐藏偏好要跨重新加载保留');
     assert(await p.evaluate(()=>isPlugSurfHidden('overlay',row.id)));
     assert.equal(await prefs.locator('#fScale').inputValue(),'125');
-    await prefs.locator('#btnSavePrefs').click();
+    const save=prefs.getByRole('button',{name:'保存设置',exact:true});
+    await save.scrollIntoViewIfNeeded();
+    assert(await save.isVisible() && await save.isEnabled());
+    assert(await save.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+    }),'保存按钮不能被遮挡');
+    await save.press('Enter');
     await p.waitForFunction(()=>fish.prefs.sprite_scale===125);
     assert.equal(await p.evaluate(()=>fish.prefs.auto_explore),false);
     assert.deepEqual(await actions(),['fish.save_prefs']);
@@ -319,6 +326,9 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
     console.log('全舞台漫游、单击摸头、透明区透传、拖动防误触、位置恢复、缩放、浮窗共存、右键菜单分派、键盘操作、设置显隐同步及卸载通过');
   } catch (error) {
     const page = browser.contexts()[0]?.pages()[0];
+    if (page) console.error('Test actions:',await page.evaluate(()=>({
+      events:window.events?.slice(-6), scale:window.fish?.prefs?.sprite_scale
+    })).catch(()=>null));
     const overlay = page?.frames().find(f=>f.url().includes('/big-fat-fish/overlay.html'));
     if (overlay) console.error('Fish state:',await overlay.evaluate(()=>({
       moving:grab?.moving, angle, quiet:quiet(), reduced:reduced.matches, mode:fishData.prefs?.motion_mode, animation:$('actor').className
