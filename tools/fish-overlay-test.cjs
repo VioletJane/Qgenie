@@ -279,14 +279,24 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
     const toolbar=p.locator('[data-plug-id="big-fat-fish"][data-btn-id="fish-toggle"]');
     assert.equal(await hit.count(),0);
     assert(!await toolbar.evaluate(b=>b.classList.contains('on')));
+    // The narrow viewport above exercises dragging. Keep the settings controls
+    // in view so opening details does not scroll the iframe during a click.
+    await p.setViewportSize({width:1440,height:1050});
     await p.evaluate(()=>openSetWin('plug:'+row.id));
     await waitOpen('#setWin');
     const prefs=p.frameLocator('#plugSetFrame');
     await prefs.locator('[data-tab="prefs"].on').waitFor();
     assert.equal(await p.evaluate(()=>window.readCount),1,'打开设置不清空未读手账');
-    await prefs.locator('summary').first().click();
+    await prefs.locator('#pane-prefs').evaluate(async el=>{
+      await document.fonts.ready;
+      await Promise.all(el.getAnimations().map(a=>a.finished));
+    });
+    const more=prefs.locator('summary').first();
+    await more.click({trial:true});
+    await more.press('Enter');
     await prefs.locator('#fAllowed').waitFor();
-    await prefs.locator('summary').first().click();
+    await more.press('Enter');
+    await prefs.locator('#fAllowed').waitFor({state:'hidden'});
     await prefs.locator('#modePet').click();
     await prefs.locator('#modePet[aria-pressed=true]').waitFor();
     assert.equal(await p.evaluate(()=>fish.prefs.auto_explore),false);
@@ -305,12 +315,7 @@ const center = r => [Math.round(r.x+r.width/2), Math.round(r.y+r.height/2)];
     assert(await p.evaluate(()=>isPlugSurfHidden('overlay',row.id)));
     assert.equal(await prefs.locator('#fScale').inputValue(),'125');
     const save=prefs.getByRole('button',{name:'保存设置',exact:true});
-    await save.scrollIntoViewIfNeeded();
-    assert(await save.isVisible() && await save.isEnabled());
-    assert(await save.evaluate(el=>{
-      const r=el.getBoundingClientRect();
-      return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
-    }),'保存按钮不能被遮挡');
+    await save.click({trial:true});
     await save.press('Enter');
     await p.waitForFunction(()=>fish.prefs.sprite_scale===125);
     assert.equal(await p.evaluate(()=>fish.prefs.auto_explore),false);
