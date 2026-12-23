@@ -44,6 +44,8 @@ mod skills;
 mod store_plugin;
 mod screen;
 mod cast_log;
+mod diagnostics;
+mod failure_stats;
 mod scrcpy;
 mod store;
 mod tool;
@@ -863,6 +865,15 @@ async fn software_update(app:AppHandle,version:String,preview:bool)->Result<(),S
     #[cfg(feature="desktop")]
     quit_app(app.clone(),Vec::new());
     Ok(())
+}
+
+#[cfg_attr(feature="desktop", tauri::command)]
+async fn diagnostics_export(state: State<'_, AppState>) -> Result<String,String> {
+    let sdk = state.sdk.lock().unwrap().clone();
+    let streams = state.streams.try_lock().ok().map(|s| s.values().filter(|v| v.stream.is_some()).count());
+    let instances = state.procs.try_lock().ok().map(|s| s.len());
+    crate::bridge::async_runtime::spawn_blocking(move || diagnostics::export(sdk, streams, instances))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(feature="desktop", tauri::command)]
@@ -6602,6 +6613,7 @@ pub(crate) fn dispatch_web_rpc(
             debug_log(st, arg_opt(&args, "msg", "").unwrap_or_default());
             Ok(serde_json::Value::Null)
         }
+        "diagnostics_export" => to_val(run_async(diagnostics_export(st))?),
         "env_info" => {
             let mut v = env_info(st);
             if let Some(obj) = v.as_object_mut() {
@@ -7217,6 +7229,7 @@ fn prepare_services() {
 }
 
 fn start_services(app: &AppHandle) {
+    diagnostics::install_hook();
     if let Ok(sdk) = avd::find_sdk() {
         spawn_proxy_watch(sdk.adb.clone());
     }
@@ -7437,6 +7450,7 @@ pub fn desktop() {
             app_ready,
             tray_language,
             env_info,
+            diagnostics_export,
             software_check,
             software_update,
             set_title,

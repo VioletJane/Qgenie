@@ -16,6 +16,8 @@ Windows 桌面上的 Android 设备管理与 Agent 工作台。可连接本地�
 - **Linux x64**：无界面 WebUI 服务包 `Qgenie-linux-x64.tar.gz`，与桌面端共用 Rust 核心和前端，部署与运行边界见[无界面 WebUI 服务](docs/Linux服务.md)。
 - **首次启动**：界面语言自动跟随系统或浏览器语言（中文环境默认简体中文，其他语言默认 English）；首次进入时引导选择使用模式（「日常与娱乐」或「Android 开发与调试」），后续可随时在设置中切换。
 
+遇到问题或有改进建议，请参阅[公测反馈指南](docs/公测反馈.md)。如需协助定位，可从「设置 → 关于」导出诊断包，检查内容后自行决定是否分享。
+
 ## 快速开始
 
 1. 准备 Windows x64、WebView2、Rust MSVC 工具链、Visual Studio C++ 构建工具和 Node.js。构建感知助手还需要 JDK 17、Android SDK Platform 36 和可用的 Gradle 依赖。用 `helper/local.properties` 的 `sdk.dir` 指定编译用 SDK。

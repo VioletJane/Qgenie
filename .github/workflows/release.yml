@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Check tracked release inputs
+        run: python3 -B tools/check-privacy.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

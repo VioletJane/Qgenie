@@ -4033,9 +4033,11 @@ function setupInput() {
 
 /* ================= 环境与数据 ================= */
 
+let ENV_INFO = null, envFailed = false;
 async function checkEnv() {
   try {
     const env = await invoke('env_info');
+    envFailed = !env;
     ENV_INFO = env || null;      // 设置面板的路径显示要用，先存着
     if (env && env.ok) {
       badge(CHANNEL + ' · SDK ' + env.root, 'ok');
@@ -4053,8 +4055,10 @@ async function checkEnv() {
       $('footInfo').textContent = '请在资源 → 组件与路径中安装 Android 工具或选择 SDK';
     }
   } catch (e) {
+    envFailed = true;
     badge('IPC 失败：' + (e && e.message ? e.message : e), 'err');
   }
+  syncIdleHints();
 }
 
 function signature() {
@@ -4778,7 +4782,11 @@ function flashInputHint(text) {
 $('stageAction').addEventListener('click', () => {
   if ($('placeholder').classList.contains('hide')) return;
   if (!selected) {
-    if (!avds.length && !physicalInsts.length) return openConfig('new');
+    if (!avds.length && !physicalInsts.length) {
+      if (envFailed) return checkEnv().then(()=>refresh());
+      if (ENV_INFO?.ok===false && !IS_WEB_MODE) return openSetWin('device');
+      return openConfig('new');
+    }
     if ($('instancePanel').hidden) togglePanel('instancePanel');
     if (!$('searchWrap').classList.contains('open')) $('btnSearch').click();
     $('inpSearch').focus();
@@ -4810,6 +4818,17 @@ function syncIdleHints() {
     : failed ? (isRem ? '请检查网络和设备地址' : '请检查运行环境和可用空间')
     : isRun ? '' : isPhy ? '重新接入 USB 或无线调试后自动恢复'
     : isRem ? '连接后即可操作远程设备' : '启动后即可投屏和使用 Agent';
+  if (!selected && !hasDevices) {
+    if (envFailed) {
+      title.textContent='无法读取运行环境';
+      sub.textContent='检查服务连接后重试，仍有问题可在设置的关于页导出诊断包。';
+      action.textContent='重新检测';
+    } else if (ENV_INFO?.ok===false) {
+      title.textContent='未找到 Android 工具';
+      sub.textContent=IS_WEB_MODE?'请管理员检查服务器上的 ADB 和设备连接。':'先安装 Android 工具，或选择已有的 SDK。';
+      action.textContent=IS_WEB_MODE?'添加实例':'组件与路径';
+    }
+  }
   $('stageHead').classList.toggle('idle', !isRun);
   updateBootProgress();
 
@@ -16650,6 +16669,21 @@ function legacyDelivery(box,t){
   if(actions.childNodes.length)box.append(actions);
 }
 
+$('diagExport').onclick = async function () {
+  const note=$('diagNote');
+  this.disabled=true;
+  note.textContent='正在生成诊断包…';
+  try {
+    const encoded=await invoke('diagnostics_export');
+    const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+    if(bytes[0]!==80||bytes[1]!==75)throw Error('Invalid ZIP');
+    saveBlob('Qgenie-diagnostics-'+Date.now()+'.zip',new Blob([bytes],{type:'application/zip'}));
+    note.textContent='已请求下载，请检查下载列表。分享前请先查看内容。';
+  } catch {
+    note.textContent='导出失败，请检查连接后重试。';
+  } finally { this.disabled=false; }
+};
+
 function saveBlob(name,blob){
   const a=document.createElement('a'),url=URL.createObjectURL(blob);
   a.href=url;a.download=name;a.click();
@@ -17261,7 +17295,6 @@ async function refreshDevKit(){
   $('imgOnline').onclick=()=>open(true);
 })();
 
-let ENV_INFO = null;
 
 // 仅设置页可见时查询组件进度，关窗不会打断下载。
 let componentTimer, componentSeq = 0, componentOutput;

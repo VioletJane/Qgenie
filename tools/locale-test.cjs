@@ -11,13 +11,16 @@ const {pathToFileURL}=require('node:url');
       p.setDefaultTimeout(6000);
       const errors=[];
       p.on('pageerror',e=>errors.push(e.message));
+      let exports=0;
       await p.addInitScript(web=>{
+        window.exportCount=0;
         window.WebSocket=class {constructor(){this.readyState=1;} close(){}};
-        if(!web)window.__TAURI_INTERNALS__={invoke:async cmd=>({env_info:{ok:true},list_devices:[],list_avds:[],agent_statuses:[],plugins_list:{items:[]}})[cmd]??null};
+        if(!web)window.__TAURI_INTERNALS__={invoke:async cmd=>cmd==='diagnostics_export'?(++window.exportCount===1?null:'UEsDBA=='):({env_info:{ok:true},list_devices:[],list_avds:[],agent_statuses:[],plugins_list:{items:[]}})[cmd]??null};
       },web);
       if(web)await p.route('**/*',route=>{
         const file=new URL(route.request().url()).pathname;
         if(file==='/api/auth/status')return route.fulfill({json:{needAuth:true,authenticated:true}});
+        if(file==='/api/invoke/diagnostics_export')return route.fulfill({json:{ok:true,data:++exports===1?null:'UEsDBA=='}});
         if(file.startsWith('/api/invoke/')){
           const data=({env_info:{ok:true,standalone:true,hostPlatform:'linux'},list_avds:[],list_devices:[],plugins_list:{items:[]},agent_statuses:[]})[file.split('/').pop()];
           return route.fulfill({json:{ok:true,data:data??null}});
@@ -80,6 +83,14 @@ const {pathToFileURL}=require('node:url');
         $('cmdInput').placeholder='设置';
       });
       await p.waitForFunction(()=>$('footInfo').textContent==='3/4 enabled' && $('cmdInput').placeholder==='Settings');
+      await p.evaluate(()=>openSetWin('about'));
+      assert.equal(web?exports:await p.evaluate(()=>window.exportCount),0);
+      await p.click('#diagExport');
+      await p.waitForFunction(()=>$('diagNote').textContent.startsWith('Export failed'));
+      const [download]=await Promise.all([p.waitForEvent('download'),p.click('#diagExport')]);
+      assert.match(download.suggestedFilename(),/^Qgenie-diagnostics-\d+\.zip$/);
+      await download.delete();
+      await p.evaluate(()=>openSetWin('appearance'));
       await p.selectOption('#uiLanguage','zh');
       await language('zh-CN');
       assert.equal(await p.inputValue('#cmdInput'),'设置');

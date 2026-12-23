@@ -37,7 +37,6 @@ def _make_images_stub(installed: dict[str, str] | None = None) -> types.ModuleTy
     return stub
 
 
-sys.modules.setdefault("images", _make_images_stub())
 import engine  # noqa: E402
 
 

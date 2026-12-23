@@ -1,5 +1,6 @@
 // Run against a local native qgenie-server build. Never reuse desktop data.
 import { spawn } from 'node:child_process';
+import { inflateRawSync } from 'node:zlib';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, existsSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -44,9 +45,34 @@ try {
     assert.equal((await fetch(url+file,{headers:{'if-none-match':tag}})).status,304);
   }
   assert.equal((await rpc('env_info')).status,401);
+  assert.equal((await rpc('diagnostics_export')).status,401);
   const login=await fetch(url+'/api/auth/login',{method:'POST',body:JSON.stringify({token})});
   assert.equal(login.status,200);
   const headers={cookie:login.headers.get('set-cookie').split(';')[0]};
+  const sentinel='synthetic-private-'+randomBytes(12).toString('hex');
+  const session=join(dir,'data','agent','sessions',sentinel);
+  mkdirSync(session,{recursive:true});
+  mkdirSync(join(dir,'logs'),{recursive:true});
+  writeFileSync(join(session,'current.jsonl'),JSON.stringify({t:'step',kind:'act',status:'failed',title:sentinel,detail:{secret:token}})+'\n');
+  writeFileSync(join(dir,'logs','cast.jsonl'),JSON.stringify({event:'retry',serial:sentinel,reason:token})+'\n');
+  const report=await (await rpc('diagnostics_export',headers)).json();
+  assert.equal(report.ok,true);
+  const bundle=Buffer.from(report.data,'base64');
+  assert.equal(bundle.readUInt32LE(0),0x04034b50);
+  assert.ok(bundle.length<128*1024);
+  const end=bundle.length-22;
+  assert.equal(bundle.readUInt32LE(end),0x06054b50);
+  assert.equal(bundle.readUInt16LE(end+10),1);
+  const nameEnd=30+bundle.readUInt16LE(26);
+  assert.equal(bundle.toString('utf8',30,nameEnd),'diagnostics.json');
+  const start=nameEnd+bundle.readUInt16LE(28);
+  const payload=bundle.subarray(start,start+bundle.readUInt32LE(18));
+  const text=(bundle.readUInt16LE(8)===8?inflateRawSync(payload):payload).toString();
+  assert.ok(!text.includes(token)&&!text.includes(sentinel)&&!text.includes('current.jsonl'));
+  const summary=JSON.parse(text);
+  assert.equal(summary.agent.step_counts.act_failed,1);
+  assert.equal(summary.events.counts.stream_retry,1);
+  console.log('Authenticated single-file diagnostic ZIP and synthetic privacy checks OK');
   const screen=(await (await rpc('stream_opts_get',headers)).json()).data;
   assert.deepEqual([screen.max_size,screen.max_fps,screen.bitrate,screen.show_touches,screen.no_anim],
     [1080,60,4000000,true,true]);

@@ -16,6 +16,10 @@ const assert = require('node:assert/strict');
       window.__TAURI__ = {
         event:{listen:async (name,fn) => {events[name]=fn;return ()=>{};}},
         core:{invoke:async (cmd,args) => {
+          if (cmd==='env_info') {
+            if(!window.attempts){window.attempts=1;throw Error('offline');}
+            return {ok:false};
+          }
           if (cmd==='quit_app') {
             actions.push([cmd,args.stopInstances]);
             if (!args.stopInstances.length) throw Error('模拟拒绝');
@@ -38,6 +42,12 @@ const assert = require('node:assert/strict');
     });
     assert.deepEqual(reset,['60',4,true,true]);
     await p.waitForTimeout(350);
+    await p.waitForFunction(()=>$('stageAction').textContent==='重新检测');
+    await p.evaluate(()=>$('stageAction').click());
+    await p.waitForFunction(()=>$('stageAction').textContent==='组件与路径');
+    await p.evaluate(()=>$('stageAction').click());
+    await p.waitForFunction(()=>curSet==='device');
+    await p.click('#setClose');
     await p.click('#btnSideSettings');
     const settings = p.locator('#setWin.show');
     await settings.waitFor();
