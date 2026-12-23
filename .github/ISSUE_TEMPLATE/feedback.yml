@@ -1,0 +1,89 @@
+name: 改进建议
+description: 提交公测体验反馈、交互优化、工作流或功能改进建议
+title: "[建议] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出改进建议（详见 `docs/公测反馈.md`；可复现的程序故障请改用「故障复现」模板）：
+        - **公开隐私提醒**：Issue 内容公开可见，请先移除密钥、令牌、内网地址、个人账号及敏感提示词或截图内容。
+        - **安全漏洞私密上报**：安全隐患与漏洞请通过发布仓库的 `Security → Report a vulnerability` 或维护者公布的私密渠道提交，勿在公开 Issue 披露。
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      description: 建议主要关联的功能范围（可选）。
+      options:
+        - 主工作台与投屏交互
+        - Agent 与模型配置
+        - 实例与真机连接
+        - 应用工坊 / 测试工坊
+        - 插件、MCP 与技能
+        - Linux 服务与 WebUI
+        - 文档或其他
+    validations:
+      required: false
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 场景与改进建议
+      description: 请结合实际使用场景，说明希望优化的流程、交互或新增能力。
+      placeholder: 在……场景下，希望能够……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: 预期与实际体验
+      description: 当前实际操作中的痛点或绕行做法，以及改进后预期的体验效果（可选）。
+    validations:
+      required: false
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 系统平台
+      description: 使用的运行平台（可选）。
+      options:
+        - Windows x64（安装版）
+        - Windows x64（便携版）
+        - Linux x64（服务 / WebUI）
+        - 桌面端远程 WebUI / 其他
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 当前使用的 Qgenie 版本号（可选）。
+      placeholder: 例如 0.1.0 或 0.1.0-beta.1
+    validations:
+      required: false
+
+  - type: dropdown
+    id: device
+    attributes:
+      label: 设备连接
+      description: 涉及的实例或设备连接类型（可选）。
+      options:
+        - 本地模拟器实例
+        - Linux ReDroid 实例
+        - USB 真机
+        - 无线 ADB / 远程 ADB
+        - 不涉及具体设备
+    validations:
+      required: false
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 补充材料或诊断包（可选）
+      description: 若建议与运行统计或耗时表现相关，可在「设置 → 关于 → 导出诊断包」导出本地 ZIP（只含 diagnostics.json，不自动上传），先自行检查确认后再手动附上。
+    validations:
+      required: false

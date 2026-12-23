@@ -1,0 +1,85 @@
+name: 故障复现
+description: 报告程序报错、崩溃、投屏异常、设备连接或功能失效等可复现问题
+title: "[故障] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢参与 Qgenie 公测。提交前请注意（详见 `docs/公测反馈.md`）：
+        - **公开隐私提醒**：Issue 内容公开可见，请勿粘贴 API Key、WebUI 访问令牌、无线配对码、服务器/代理地址、账号信息或含隐私的对话与截图。
+        - **安全漏洞私密上报**：涉及鉴权、权限边界、远程访问或签名校验等安全漏洞，**请勿公开提交 Issue**，请改走发布仓库的 `Security → Report a vulnerability` 或维护者公布的私密渠道。
+        - **诊断包可选**：如需附带诊断信息，可在 **设置 → 关于 → 导出诊断包** 本地生成 ZIP（只含 `diagnostics.json`，不自动上传），**请先解压检查确认无误后再手动分享**。
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序说明触发问题的操作步骤与出现频率（必现 / 偶发）。
+      placeholder: |
+        1. 启动并进入……
+        2. 连接设备并点击……
+        3. 出现报错……
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期表现
+      description: 正常情况下期望看到的行为或结果（可选）。
+    validations:
+      required: false
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际表现
+      description: 实际发生的现象、界面提示或已脱敏的错误日志/截图（可选）。
+    validations:
+      required: false
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 系统平台
+      description: 运行 Qgenie 的宿主环境（可选）。
+      options:
+        - Windows x64（安装版）
+        - Windows x64（便携版）
+        - Linux x64（服务 / WebUI）
+        - 桌面端远程 WebUI / 其他
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 在「设置 → 关于」中查看当前版本号（可选）。
+      placeholder: 例如 0.1.0 或 0.1.0-beta.1
+    validations:
+      required: false
+
+  - type: dropdown
+    id: device
+    attributes:
+      label: 设备连接
+      description: 问题发生时使用的实例或设备连接方式（可选）。
+      options:
+        - 本地模拟器实例
+        - Linux ReDroid 实例
+        - USB 真机
+        - 无线 ADB / 远程 ADB
+        - 未连接设备（仅宿主界面或服务）
+    validations:
+      required: false
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断包与补充信息（可选）
+      description: 可通过「设置 → 关于 → 导出诊断包」导出本地 ZIP（只含 diagnostics.json，记录系统、官方插件版本与状态、第三方数量、事件和步骤分类统计，不自动上传）。请先自行打开检查内容，确认后再手动拖入 ZIP 或粘贴相关字段。
+    validations:
+      required: false
