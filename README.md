@@ -10,7 +10,7 @@
 
 视频速览　00:04 开发 APK　·　00:13 自主测试　·　00:42 操作手机　·　01:02 日志诊断　·　01:25 插件市场与开发　·　01:38 大肥鱼放风
 
-**[首个公开测试版 · v0.1.0-beta.1](https://github.com/VioletJane/Qgenie/releases/tag/v0.1.0-beta.1)**　[Windows 安装版](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-setup-x64.exe) · [便携版](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-windows-x64.zip) · [Linux 服务端](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-linux-x64.tar.gz)
+**[首个正式版 · v0.1.0](https://github.com/VioletJane/Qgenie/releases/tag/v0.1.0)**　[Windows 安装版](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0/Qgenie-setup-x64.exe) · [便携版](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0/Qgenie-windows-x64.zip) · [Linux 服务端](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0/Qgenie-linux-x64.tar.gz)
 
 只想投屏？连接真机就能使用，无需配置模型或下载模拟器镜像。首次使用请选择上面的完整安装包，感知助手已随包提供。
 

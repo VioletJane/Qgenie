@@ -10,7 +10,7 @@
 
 `00:04` Build an APK · `00:13` Test it · `00:42` Control a phone · `01:02` Diagnose logs · `01:25` Explore plugins · `01:38` Meet 大肥鱼
 
-**[First public beta · v0.1.0-beta.1](https://github.com/VioletJane/Qgenie/releases/tag/v0.1.0-beta.1)** · [Windows installer](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-setup-x64.exe) · [Portable ZIP](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-windows-x64.zip) · [Linux server](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0-beta.1/Qgenie-linux-x64.tar.gz)
+**[First stable release · v0.1.0](https://github.com/VioletJane/Qgenie/releases/tag/v0.1.0)** · [Windows installer](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0/Qgenie-setup-x64.exe) · [Portable ZIP](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0/Qgenie-windows-x64.zip) · [Linux server](https://github.com/VioletJane/Qgenie/releases/download/v0.1.0/Qgenie-linux-x64.tar.gz)
 
 Mirroring a phone requires neither an emulator image nor an AI model. All three packages include the Android helper.
 

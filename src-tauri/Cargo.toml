@@ -1,6 +1,6 @@
 [package]
 name = "qgenie"
-version = "0.1.0-beta.1"
+version = "0.1.0"
 description = "Qgenie — Android emulator shell with a built-in agent"
 edition = "2021"
 rust-version = "1.88"
